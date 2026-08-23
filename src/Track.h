@@ -6,6 +6,9 @@
 
 static constexpr int FP_TOP_N = 8;
 
+constexpr int MAX_TRACKS = 128;
+constexpr int MAX_ANCHORS = 64;
+
 enum class TrackerType : uint8_t {
   Unknown = 0,
   AppleAirPods,

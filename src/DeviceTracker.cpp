@@ -29,9 +29,6 @@ static constexpr int TRACK_IDLE_SEC_WIFI = 15 * 60;
 static constexpr int TRACK_IDLE_SEC_BLE  = 20 * 60;
 static constexpr int ANCHOR_IDLE_SEC     = 10 * 60;
 
-static constexpr int MAX_TRACKS  = 256;
-static constexpr int MAX_ANCHORS = 128;
-
 static constexpr int RSSI_NEAR_DBM = -65;
 static constexpr int RSSI_MID_DBM  = -80;
 
@@ -843,9 +840,15 @@ bool DeviceTracker::begin() {
   return true;
 }
 
-int DeviceTracker::buildSnapshot(EntityView* out, int maxOut, float stationary_ratio) {
+int DeviceTracker::buildSnapshot(EntityView* out, int maxOut) {
   int n = 0;
   uint32_t ts = now_s();
+
+  // Stationary-ratio heuristic (moved in from main.cpp): if the environment
+  // segmentation hasn't advanced recently, the user is likely stationary.
+  const uint32_t last_env = g_last_env_tick_s;
+  const uint32_t dt = (last_env > 0) ? (ts - last_env) : 0;
+  const float stationary_ratio = dt >= 120 ? 1.0f : (float)dt / 120.0f;
 
   portENTER_CRITICAL(&g_lock);
 
@@ -879,6 +882,10 @@ int DeviceTracker::buildSnapshot(EntityView* out, int maxOut, float stationary_r
 
     out[n++] = e;
   }
+
+  portEXIT_CRITICAL(&g_lock);
+
+  portENTER_CRITICAL(&g_lock);
 
   // anchors (APs): showable, but not “suspicious” by default
   for (int i = 0; i < MAX_ANCHORS && n < maxOut; i++) {

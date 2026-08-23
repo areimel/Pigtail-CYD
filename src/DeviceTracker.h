@@ -15,7 +15,7 @@ public:
   void initWifiSniffer();
 
   // Build a sorted snapshot into out[]; returns count.
-  int buildSnapshot(EntityView* out, int maxOut, float stationary_ratio);
+  int buildSnapshot(EntityView* out, int maxOut);
   void updateEntity(const EntityView* in);
 
   // Accessors for UI/status
