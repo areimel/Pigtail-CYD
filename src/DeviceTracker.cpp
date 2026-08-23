@@ -717,10 +717,27 @@ static void wifi_hop_task(void*) {
   }
 }
 
+// Logs esp_err_t results loudly on failure so a broken Wi-Fi init is never silent
+// (previously esp_wifi_init() could exhaust heap allocating RX buffers, log an IDF-level
+// error, and the code would carry on as if nothing happened -- the sniffer was then
+// silently dead for the rest of the session).
+static inline bool CheckEspErr(const char* what, esp_err_t err) {
+  if (err != ESP_OK) {
+    Serial.printf("[wifi-init] %s FAILED: %s (0x%x)\n", what, esp_err_to_name(err), (unsigned)err);
+    return false;
+  }
+  Serial.printf("[wifi-init] %s ok\n", what);
+  return true;
+}
+
 void DeviceTracker::initWifiSniffer() {
-  esp_netif_init();
-  esp_event_loop_create_default();
-  esp_netif_create_default_wifi_sta();
+  CheckEspErr("esp_netif_init", esp_netif_init());
+  CheckEspErr("esp_event_loop_create_default", esp_event_loop_create_default());
+  if (esp_netif_create_default_wifi_sta() == nullptr) {
+    Serial.println("[wifi-init] esp_netif_create_default_wifi_sta FAILED: returned null");
+  } else {
+    Serial.println("[wifi-init] esp_netif_create_default_wifi_sta ok");
+  }
   wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
   // Promiscuous RX-only sniffer: no association, no TX traffic, no AMPDU/AMSDU
   // aggregation needed. Trim buffer counts to cut static/heap Wi-Fi driver RAM.
@@ -734,24 +751,28 @@ void DeviceTracker::initWifiSniffer() {
   cfg.amsdu_tx_enable = 0;
   cfg.nvs_enable = 0;
   cfg.rx_ba_win = 0;
-  esp_wifi_init(&cfg);
+  const bool wifi_init_ok = CheckEspErr("esp_wifi_init", esp_wifi_init(&cfg));
 
   // 2. Start Wi-Fi (Required before scanning or promiscuous mode)
-  esp_wifi_set_mode(WIFI_MODE_STA);
-  esp_wifi_start();
+  CheckEspErr("esp_wifi_set_mode", esp_wifi_set_mode(WIFI_MODE_STA));
+  const bool wifi_start_ok = CheckEspErr("esp_wifi_start", esp_wifi_start());
 
   // 4. Configure Sniffer Settings
   //esp_wifi_set_ps(WIFI_PS_NONE); // Can't do this with BLE active
   wifi_promiscuous_filter_t filter = { .filter_mask = WIFI_PROMIS_FILTER_MASK_MGMT };
-  esp_wifi_set_promiscuous_filter(&filter);
-  esp_wifi_set_promiscuous_rx_cb(&wifi_promisc_cb);
+  CheckEspErr("esp_wifi_set_promiscuous_filter", esp_wifi_set_promiscuous_filter(&filter));
+  CheckEspErr("esp_wifi_set_promiscuous_rx_cb", esp_wifi_set_promiscuous_rx_cb(&wifi_promisc_cb));
 
   // 5. Enable Promiscuous Mode
   // If the scan is async, promiscuous mode may interfere with the scan's ability 
   // to hop channels automatically. It is often safer to enable this AFTER 
   // the scan completes in your event handler.
-  esp_wifi_set_promiscuous(true);
-  esp_wifi_set_channel(1, WIFI_SECOND_CHAN_NONE);
+  CheckEspErr("esp_wifi_set_promiscuous", esp_wifi_set_promiscuous(true));
+  CheckEspErr("esp_wifi_set_channel", esp_wifi_set_channel(1, WIFI_SECOND_CHAN_NONE));
+
+  if (!wifi_init_ok || !wifi_start_ok) {
+    Serial.println("[wifi-init] *** Wi-Fi sniffer did NOT initialize cleanly -- promiscuous capture is likely dead ***");
+  }
 
   Serial.println("Wi-Fi scan started and sniffer initialized");
 }
@@ -764,7 +785,9 @@ void DeviceTracker::initBleScan() {
   // _bleScan->setDuplicateFilter(false) below, which is a separate host-side
   // app-level filter we intentionally leave off. Must be called before init().
   NimBLEDevice::setScanDuplicateCacheSize(20);
-  NimBLEDevice::init("");
+  if (!NimBLEDevice::init("")) {
+    Serial.println("[ble-init] NimBLEDevice::init FAILED");
+  }
   NimBLEDevice::setPower(ESP_PWR_LVL_P9);
 
   _bleScan = NimBLEDevice::getScan();
@@ -774,7 +797,9 @@ void DeviceTracker::initBleScan() {
   _bleScan->setWindow(15);
   _bleScan->setMaxResults(0);
   _bleScan->setDuplicateFilter(false);
-  _bleScan->start(0, false, false);
+  if (!_bleScan->start(0, false, false)) {
+    Serial.println("[ble-init] NimBLEScan::start FAILED -- BLE scanning is likely dead");
+  }
 
   Serial.println("BLE sniffer started");
 }
