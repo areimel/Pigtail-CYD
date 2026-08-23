@@ -205,7 +205,7 @@ void UIGrid::update()
 {
   if (!_tracker) return;
 
-  _count = _tracker->buildSnapshot(_items, 256);
+  _count = _tracker->buildSnapshot(_items, MAX_TRACKS + MAX_ANCHORS);
 
   // Keep cursor on the same device as list updates
   syncSelectionToId();
@@ -549,16 +549,11 @@ void UIGrid::onBarLongPress(BarButton b)
 
 int UIGrid::hitTestTile(uint16_t x, uint16_t y) const
 {
-  const int gridW = COLS * TILE;
-  const int gridH = ROWS * TILE;
-  const int start_x = (_w - gridW) / 2;
-  const int start_y = 7;
+  if (x < GRID_X0 || y < GRID_Y0) return -1;
+  if (x >= GRID_X0 + GRID_W || y >= GRID_Y0 + GRID_H) return -1;
 
-  if (x < start_x || y < start_y) return -1;
-  if (x >= start_x + gridW || y >= start_y + gridH) return -1;
-
-  const int col = (x - start_x) / TILE;
-  const int row = (y - start_y) / TILE;
+  const int col = (x - GRID_X0) / TILE;
+  const int row = (y - GRID_Y0) / TILE;
   if (col < 0 || col >= COLS || row < 0 || row >= ROWS) return -1;
 
   const int slot = row * COLS + col;
@@ -707,12 +702,6 @@ void UIGrid::drawGrid()
 
   drawHeader();
 
-  // Fit 4*32 = 128 into the content area with minimal vertical margin.
-  const int pad = 0;
-
-  const int gridW = COLS * TILE + (COLS - 1) * pad; // 224
-  const int start_x = (_w - gridW) / 2;             // center
-  const int start_y = 7;
   int sel_x = 0;
   int sel_y = 0;
 
@@ -722,8 +711,8 @@ void UIGrid::drawGrid()
 
     const int col = slot % COLS;
     const int row = slot / COLS;
-    const int x = start_x + col * (TILE + pad);
-    const int y = start_y + row * (TILE + pad);
+    const int x = GRID_X0 + col * TILE;
+    const int y = GRID_Y0 + row * TILE;
 
     if (idx >= 0 && idx < _count)
       drawTile(slot, x, y);
@@ -735,7 +724,7 @@ void UIGrid::drawGrid()
   }
 
   // Loading indicator under tiles until enough items collected
-  drawLoadingIndicatorIfNeeded(start_x, start_y, gridW);
+  drawLoadingIndicatorIfNeeded(GRID_X0, GRID_Y0, GRID_W);
 
   // Draw selection
   _spr->drawRect(sel_x, sel_y, TILE, TILE, C_YELLOW);
@@ -749,7 +738,7 @@ void UIGrid::drawGrid()
 void UIGrid::drawLoadingIndicatorIfNeeded(int start_x, int start_y, int gridW)
 {
   if (!_sprInit) return;
-  if (_count > 17) return;
+  if (_count >= LOADING_HIDE_COUNT) return;
 
   // Advance animation frame
   const uint32_t ms = millis();
@@ -759,9 +748,8 @@ void UIGrid::drawLoadingIndicatorIfNeeded(int start_x, int start_y, int gridW)
   }
 
   // Center of the GRID area (not the whole screen)
-  const int gridH = ROWS * TILE;
   const int cx = start_x + (gridW / 2) - 8;  // -8 => half of 16
-  const int cy = start_y + (gridH / 2) - 8;
+  const int cy = start_y + (GRID_H / 2) - 8;
 
   // Draw as 16x16 1bpp, tinted light-grey
   renderIcon1bit16(cx, cy, Icons::IconLoading_16x16[_loading_frame], C_LIGHT_GREY, true);

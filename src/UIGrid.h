@@ -59,21 +59,27 @@ private:
   };
 
 private:
-  // 7x4 grid, 32x32 tiles, above a bottom action bar.
-  static constexpr int COLS  = 7;
-  static constexpr int ROWS  = 4;
-  static constexpr int SLOTS = COLS * ROWS;
+  // Grid: 9 cols x 6 rows of 32px tiles, above a 320x32 bottom action bar.
+  static constexpr int COLS  = 9;
+  static constexpr int ROWS  = 6;
+  static constexpr int SLOTS = COLS * ROWS;   // 54
   static constexpr int TILE  = 32;
+
+  static constexpr int GRID_W  = COLS * TILE; // 288
+  static constexpr int GRID_H  = ROWS * TILE; // 192
+  static constexpr int GRID_X0 = 16;
+  static constexpr int GRID_Y0 = 12;
 
   static constexpr int BAR_H      = 32;
   static constexpr int BAR_Y      = board::tft::HEIGHT - BAR_H; // 208
-  static constexpr int CONTENT_H  = board::tft::HEIGHT - BAR_H; // area above the bar
+  static constexpr int CONTENT_H  = board::tft::HEIGHT - BAR_H; // 208 (area above the bar)
   static constexpr int BAR_BTN_W  = 48; // Mode / Watch / Ignore / Mute / Reset
   static constexpr int BAR_PAGE_W = 40; // < / >
 
-  static constexpr uint32_t TOUCH_DEBOUNCE_MS = 30;
-  static constexpr uint16_t TOUCH_MOVE_PX     = 16;
-  static constexpr uint32_t LONG_PRESS_MS     = 2000;
+  static constexpr uint32_t TOUCH_DEBOUNCE_MS  = 30;
+  static constexpr uint16_t TOUCH_MOVE_PX      = 16;
+  static constexpr uint32_t LONG_PRESS_MS      = 2000;
+  static constexpr int      LOADING_HIDE_COUNT = 27;
 
   // UI timing (ms)
   static constexpr uint32_t UI_FRAME_MS     = 66;  // ~15 Hz frame budget (320x240 SPI push)
@@ -150,7 +156,7 @@ private:
 
   DeviceTracker* _tracker = nullptr;
 
-  EntityView _items[256]{};
+  EntityView _items[MAX_TRACKS + MAX_ANCHORS]{};
   int        _count = 0;
 
   Screen       _screen = Screen::Grid;
