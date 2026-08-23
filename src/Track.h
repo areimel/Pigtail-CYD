@@ -71,7 +71,7 @@ enum class EntityKind : uint8_t { WifiClient = 1, BleAdv = 2, WifiAp = 3 };
 
 enum class EntityFlags : uint8_t {
   None           = 0,
-  HasGeo         = (1 << 0),
+  // bit 0 reserved (formerly HasGeo; GPS support removed)
   Watching       = (1 << 1),
   Ignoring       = (1 << 2),
 };
@@ -145,10 +145,7 @@ struct EntityView {
   FlockType flock_type = FlockType::Unknown;
   uint8_t flock_confidence = 0;
 
-  // AP geo-tagging (valid primarily for WifiAp entries)
   EntityFlags flags = EntityFlags::None;
-  double     lat = 0.0;
-  double     lon = 0.0;
 };
 
 enum class TrackKind : uint8_t { WifiClient = 1, BleAdv = 2 };
@@ -178,11 +175,6 @@ struct Track {
 
   float     crowd_ema = 0.0f;
 
-  // Last-seen GPS fix (where YOU were when you last observed this device)
-  uint32_t  last_geo_s = 0;
-  double    last_lat = 0.0;
-  double    last_lon = 0.0;
-
   TrackerType tracker_type = TrackerType::Unknown;
   GoogleFmnManufacturer tracker_google_mfr = GoogleFmnManufacturer::Unknown;
   SamsungTrackerSubtype tracker_samsung_subtype = SamsungTrackerSubtype::Unknown;
@@ -209,21 +201,6 @@ struct Anchor {
   uint16_t index = 0;
   int      last_rssi = -100;
   uint32_t last_seen_s = 0;
-
-  // Last-seen GPS fix (where YOU were when you last observed this AP)
-  uint32_t last_geo_s = 0;
-  double   last_lat = 0.0;
-  double   last_lon = 0.0;
-
-  // "best pass" (strongest RSSI) location
-  int      best_rssi = -127;
-  double   best_lat = 0.0;
-  double   best_lon = 0.0;
-
-  // Optional running weighted average
-  double   w_sum = 0.0;
-  double   w_lat = 0.0;
-  double   w_lon = 0.0;
 };
 
 struct FpItem { uint8_t addr[6]; uint8_t bucket; };
