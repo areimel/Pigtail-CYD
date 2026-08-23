@@ -6,8 +6,11 @@
 
 static constexpr int FP_TOP_N = 8;
 
-constexpr int MAX_TRACKS = 128;
-constexpr int MAX_ANCHORS = 64;
+// round2 step7 (WS-E RAM pass): trimmed from 128/64 -- see ws-e-report.md for the
+// projection this was based on. UIGrid's _items[MAX_TRACKS + MAX_ANCHORS] follows
+// automatically (UIGrid.h), as do all the DeviceTracker.cpp g_tracks[]/g_anchors[] loops.
+constexpr int MAX_TRACKS = 96;
+constexpr int MAX_ANCHORS = 48;
 
 enum class TrackerType : uint8_t {
   Unknown = 0,
