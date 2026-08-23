@@ -144,22 +144,29 @@ back onto the `Track`:
 
 These enums + the `Track`/`Anchor`/`EntityView` structs all live in `src/Track.h` — the shared data-model header.
 
-**Persistence.** Watchlist/ignorelist are JSON on **SPIFFS** (`/pt_watchlist.json`, `/pt_ignorelist.json`)
-so tags survive reboots. The watchlist file has a version field — MAC byte order changed between formats
-(`readWatchlist` handles the legacy NimBLE little-endian layout), so preserve that compatibility when
-touching serialization. KML export is not supported in this port.
+**Persistence.** Watchlist/ignorelist/UI settings are JSON on **SPIFFS** (`/pt_watchlist.json`, `/pt_ignorelist.json`,
+`/pt_uisettings.json`) so tags and preferences survive reboots. The watchlist file has a version field — MAC byte
+order changed between formats (`readWatchlist` handles the legacy NimBLE little-endian layout), so preserve that
+compatibility when touching serialization. UI settings (`/pt_uisettings.json`) stores grid size, icon mode, and mute
+flag with a version field for forward compatibility. KML export is not supported in this port.
 
 ## UI rendering
 
 `UIGrid` (`src/UIGrid.cpp`) renders everything into one off-screen `LGFX_Sprite` (an `Indexed4bppImage`,
-4bpp/16-color) then pushes it, to avoid flicker. Layout: a 320×240 landscape grid of 9 cols × 6 rows
-(32 px tiles, 288×192 px grid) + a 32 px bottom action bar (`MODE │ WATCH │ IGNORE │ MUTE │ RESET │ < │ >`).
-Two interaction modes (Grid view and Detail overlay). Selection is "locked" to a device id/kind across
-list reshuffles (`syncSelectionToId`) so the cursor doesn't jump when the sorted snapshot changes underneath
-it. Touch input routes via `handleTouch()`: tap a tile → opens detail; tap content area → close detail;
-bar buttons act on the selected entity. Long-press detection (2 s visual progress outline) on WATCH / IGNORE
-/ RESET buttons to clear watchlist / ignorelist / trigger reset; release before 2 s for normal tap. Display
-is driven by a global `LGFX lcd` object initialized in `Display.cpp` (ST7789 with invert OFF by default —
+4bpp/16-color) then pushes it, to avoid flicker. Layout: a user-selectable grid size (Small 8×5 / Medium 4×3 /
+Large 3×2) rendered as cards with dark-blue fill, grey borders, and black gutters; a 32 px bottom action bar
+of 8 × 40 px buttons (`MODE │ SIZE │ WATCH │ IGNORE │ MUTE │ RESET │ < │ >`). Selected cards show a 2 px yellow ring;
+watched devices get a red border; ignored devices are dimmed (Medium/Large; Small shows the ignore badge). Badges (watch/ignore/tracker/glasses/Flock) appear
+consistently across all sizes. Two interaction modes (Grid view and Detail overlay). Selection is "locked" to a
+device id/kind across list reshuffles (`syncSelectionToId`) so the cursor doesn't jump when the sorted snapshot
+changes underneath. Touch input routes via `handleTouch()`: tap a card → opens detail; tap content area → close
+detail; bar buttons act on the selected entity. Long-press detection (2 s visual progress outline) on WATCH / IGNORE
+/ RESET buttons for destructive actions; release before 2 s for normal tap. **New files:** `src/UISettings.{h,cpp}`
+(settings + `GridSize`/`GridIconMode` enums), `src/GridLayout.h` (constexpr geometry tables, the single source
+of truth for grid dimensions), `src/UIDraw.{h,cpp}` (stateless sprite helpers: clipped text, bars, scaled 1bpp
+icon blit, avatar, card frame/rings, badges, formatting), `src/UICard.{h,cpp}` (Medium/Large card renderer).
+`UIGrid` dispatches Small to the existing `Icon::DrawIcon` 32×32 composition and Medium/Large to `UICard::DrawDeviceCard`.
+Display is driven by a global `LGFX lcd` object initialized in `Display.cpp` (ST7789 with invert OFF by default —
 verified on hardware; `-DCYD_INVERT=1` is the override for boards that show a white background — plus
 compile-time ILI9341/BGR flags). Touch is read exclusively via `display::readTouch()` (hardcoded XPT2046
 calibration in `BoardConfig.h`) — that's the only entry point, don't call the LGFX touch API directly

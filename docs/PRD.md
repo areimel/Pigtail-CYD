@@ -64,12 +64,13 @@ Pigtail-CYD is a clean fork of [Pigtail](https://github.com/) — passive RF-awa
 | FR-5 | Classify **BLE trackers** (Apple Find My/AirTag, Samsung SmartTag, Tile, Google Find My, Chipolo, PebbleBee, etc.). | Must |
 | FR-6 | Classify **smart glasses** (Meta Ray-Ban, Snap Spectacles, EssilorLuxottica) by company ID + name. | Must |
 | FR-7 | Classify **Flock Safety** hardware (mfg ID `0x09C8` → Raven service UUIDs `0x3100`–`0x3500` → name → OUI `B4:1E:52`). | Must |
-| FR-8 | Render a **grid screen** of device tiles (vendor icon / avatar modes) and a **detail screen** for a selected device. | Must |
+| FR-8 | Render a **grid screen** of device cards in three user-selectable sizes (Small 8×5 / Medium 4×3 / Large 3×2), with card chrome (dark-blue fill, grey border), badges, and RSSI/score indicators; plus a **detail screen** for a selected device with a 48 px hero. | Must |
 | FR-9 | Generate a **deterministic retro avatar** and a **stable human-readable name** per device, seeded from its MAC. | Must |
 | FR-10 | **Vendor lookup** from compiled MAC-prefix table. | Must |
 | FR-11 | **Watchlist** and **ignorelist** management, persisted as JSON on **SPIFFS** across reboots. | Must |
 | FR-12 | **KML export** of the watchlist to the **SD card** (without GPS coordinates). | Must |
-| FR-13 | **Touch controls**: tap a tile to select / open detail; persistent on-screen **action bar** (Watch / Ignore / Export / Reset); **long-press** for destructive actions (clear watchlist / clear ignorelist). | Must |
+| FR-13 | **Touch controls**: tap a card to select / open detail; persistent on-screen **action bar** with 8 buttons (MODE / SIZE / WATCH / IGNORE / MUTE / RESET / < / >); **SIZE** cycles grid size; **long-press** on WATCH / IGNORE / RESET for destructive actions (clear watchlist / clear ignorelist / trigger reset). | Must |
+| FR-13a | **UI settings persistence**: grid size, icon mode, and mute flag persist across reboots via JSON on SPIFFS (`/pt_uisettings.json`, version field for forward compatibility). | Must |
 | FR-14 | Render the entire UI flicker-free via an off-screen sprite that is pushed to the display each frame. | Must |
 | FR-15 | Maintain selection lock to a device across snapshot reshuffles so the cursor/selection does not jump. | Should |
 | FR-16 | Surface basic environment status (e.g., scan activity, device counts) in the UI. | Should |

@@ -27,7 +27,7 @@ It then:
 - Estimates proximity trends using signal strength (**RSSI**)
 - Detects **BLE trackers** (AirTag, SmartTag, Tile, etc.), **smart glasses** (Meta Ray-Ban, Snap Spectacles, EssilorLuxottica), and **Flock Safety surveillance infrastructure** (cameras, Raven gear)
 - Assigns a score (0-100) based on how long and how consistently a device appears, plus some environment/crowd heuristics
-- Presents everything in a touch-driven UI on a **320×240** display as a **9×6 grid** (54 tiles) with vendor icons and retro avatars
+- Presents everything in a touch-driven UI on a **320×240** display with a user-selectable grid size: **Small** (8×5, 40 tiles), **Medium** (4×3, 12 tiles, default), or **Large** (3×2, 6 tiles), rendered as cards with vendor icons and retro avatars
 
 ---
 
@@ -65,42 +65,54 @@ Interaction is entirely touch-driven on a resistive XPT2046 screen:
 
 | Action | Gesture |
 |---|---|
-| Select / open detail | Tap a tile in the grid |
+| Select / open detail | Tap a card in the grid |
 | Close detail | Tap the content area (outside the action bar) |
-| Watch device | Tap **WATCH** button in action bar (device shows red eye icon) |
-| Ignore device | Tap **IGNORE** button in action bar (device shows warning icon) |
+| Watch device | Tap **WATCH** button in action bar (device gets red border) |
+| Ignore device | Tap **IGNORE** button in action bar (device is dimmed) |
 | Toggle sound | Tap **MUTE** button in action bar |
-| Scroll grid up/down | Tap **`<`** or **`>`** buttons to page by a full screen (6 rows) |
-| Cycle grid icon mode | Tap **MODE** button (toggles large icon / RetroAvatar / compact modes) |
+| Cycle grid size | Tap **SIZE** button in action bar (cycles Small → Medium → Large) |
+| Cycle card icon mode | Tap **MODE** button (toggles RetroAvatar ↔ vendor/type icon as card hero) |
+| Scroll grid up/down | Tap **`<`** or **`>`** buttons to page by a full page of the current size |
 | Trigger device reset | Hold **RESET** button for 2 seconds (visual progress outline; release before 2 s = no-op) |
 | Clear watchlist | Hold **WATCH** button for 2 seconds (confirmation tone; dual-tone beep plays) |
 | Clear ignorelist | Hold **IGNORE** button for 2 seconds (confirmation tone; dual-tone beep plays) |
 
-**Bottom action bar:** 32 px fixed bar at the bottom with labeled buttons for the actions above.
-**Grid:** 9 columns × 6 rows of 32 px tiles (288×192 px), displayed as vendor icon + color/avatar depending
-on grid mode. Tap any tile to open detail view for that device.
+**Bottom action bar:** 32 px fixed bar at the bottom with 8 labeled 40 px-wide buttons: `MODE │ SIZE │ WATCH │ IGNORE │ MUTE │ RESET │ < │ >`.
+**Grid:** User-selectable size (Small/Medium/Large) displayed as cards with dark-blue fill, grey borders, and black gutters. Watched devices get a red border; ignored devices are dimmed (Medium/Large; Small shows the ignore badge). Every card shows badges (watch/ignore/tracker/glasses/Flock).
 **Selection lock:** the UI remembers your selection across list reshuffles, so your cursor doesn't jump
 when new devices appear or the list is re-sorted.
+
+### Grid sizes
+
+Tap the **SIZE** button to cycle between three grid layouts, each optimized for different use cases:
+
+| Size | Grid | Visible per page | Card (px) | Contents |
+|---|---|---|---|---|
+| **Small** | 8 × 5 | 40 | 34 × 34 | Mode-dependent (MODE button): RetroAvatar + name, or vertical RSSI/score bars + RetroAvatar/vendor icon + badges + MAC |
+| **Medium** (default) | 4 × 3 | 12 | 76 × 62 | Hero (RetroAvatar or vendor icon), retro name, badge row, horizontal RSSI + score bars, type |
+| **Large** | 3 × 2 | 6 | 102 × 94 | Everything in Medium + RSSI in dBm, score, age (time observed; for APs, time since last seen), seen-window count, compact MAC |
 
 ---
 
 ## UI overview
 
 ### Grid view (main view)
-The main screen is a **9×6 grid** (54 slots) on a 320×240 display, with a 32 px bottom action bar. Each visible slot represents one tracked entity (Wi-Fi client, BLE device, or AP). The grid is scrollable by rows using the `<` and `>` buttons in the action bar.
+The main screen displays your tracked entities on a 320×240 display in a user-selectable grid layout (Small/Medium/Large, see table above), with a 32 px bottom action bar. Each card represents one tracked entity (Wi-Fi client, BLE device, or AP). Cards are rendered as dark-blue tiles with grey borders and 2 px black gutters. The grid is scrollable page-by-page using the `<` and `>` buttons in the action bar.
 
-**Key design goal:** the grid does *not* draw text over icons. Icons are rendered cleanly so you can compare devices quickly at a glance.
+**Key design goal:** cards are visually distinct and scannable at a glance. Watched devices show a red border; ignored devices are dimmed (Medium/Large; Small shows the ignore badge). Badges (watch/ignore/tracker/glasses/Flock) appear consistently across all sizes.
 
 #### Grid icon modes
-Tap the **MODE** button on the action bar to cycle grid icon rendering modes (exact modes may vary by build, but typically include):
+Tap the **MODE** button on the action bar to toggle the card hero between:
 
-- **Large icon mode** (entity type emphasized)
 - **RetroAvatar mode** (unique avatar emphasized)
-- **Modes with small glyphs / MAC hints** (compact metadata without clutter)
+- **Vendor/type icon mode** (entity type emphasized)
 
-Bars/indicators:
-- **Bar 1** is driven by RSSI as a normalized value `0.0-1.0` (stronger signal → higher bar)
-- **Bar 2** may be used for secondary metrics (e.g., score normalized to `0.0-1.0`)
+In Small size, **MODE** cycles through the three classic tile styles (RetroAvatar / RetroAvatar+MAC / LargeIcon+MAC).
+
+#### Visual indicators
+**RSSI bars:** signal strength shown as horizontal bars in Medium/Large, vertical bars in Small, normalized `0.0-1.0`.
+**Score bars:** secondary indicator (e.g., suspicion score normalized `0.0-1.0`).
+**Badges:** watch (eye), ignore (warning), tracker (package), glasses (eyes), Flock (camera icon) appear on every card size.
 
 #### Colors and quick recognition
 Entity types use consistent accent colors so you can differentiate categories instantly. A typical mapping is:
@@ -116,15 +128,17 @@ Entity types use consistent accent colors so you can differentiate categories in
 ---
 
 ### Detail view
-Selecting an entity opens a detail screen with:
+Selecting an entity opens a detail screen with the same card chrome (dark-blue fill, grey border) and a larger 48 px hero (RetroAvatar or vendor icon) displayed at the top-right. The detail view displays the following in the body (when applicable):
 
-- A small type icon (top-left)
-- A generated "retro" name (top row, larger text)
-- Text details below:
-  - MAC address
-  - RSSI
-  - Score
-- A large retro avatar for the selected entity on the right, reinforcing recognition even when the MAC changes or is hard to remember.
+- SSID (Wi-Fi AP only)
+- Vendor
+- Tracker type (with Google/Samsung sub-type if applicable)
+- Glasses type
+- Flock type
+- MAC address (with `[R]` indicator when randomized)
+- RSSI (in dBm)
+- Score (0–100)
+- Status-icon stack (watch/ignore, tracker, glasses, Flock) at bottom-right
 
 Detail has no prev/next stepping between entities — tap the content area to return to the grid and pick another device.
 
@@ -191,6 +205,8 @@ Pigtail includes a **watchlist** feature to help you keep specific devices pinne
 Watchlisted devices are **persisted to flash memory**, so your selections survive reboots and power cycles without needing to re-tag devices each time. In addition, watchlisted entries are automatically **sorted to the front of the list**, ensuring the devices you care about remain visible even as new BLE/Wi-Fi targets appear and the list grows.
 
 To **clear the entire watchlist**, hold the **WATCH** button on the action bar for 2 seconds. A descending two-tone sound confirms the action. Similarly, hold the **IGNORE** button for 2 seconds to **clear the entire ignorelist**.
+
+**UI settings persistence:** Grid size, icon mode (RetroAvatar / vendor icon), and mute state persist across reboots in `/pt_uisettings.json` on SPIFFS, so your layout and preferences are restored when the device restarts.
 
 ## How it works (high level)
 
