@@ -58,12 +58,6 @@ namespace
 
       return h;
   }
-
-  static std::string ToUpper(std::string s)
-  {
-    for (char& c : s) c = (char)std::toupper((unsigned char)c);
-    return s;
-  }
 };
 
 // ------------------------------------------------------------
@@ -154,6 +148,12 @@ void UIGrid::createSprite()
   _w = lcd.width();
   _h = lcd.height();
 
+  // M7: layout constants (grid tile geometry, BAR_Y, etc.) assume a 320x240 panel; flag it
+  // loudly if the LGFX driver ever reports something else instead of silently misrendering.
+  if (_w != board::tft::WIDTH || _h != board::tft::HEIGHT) {
+    Serial.printf("[UI] unexpected panel size %dx%d\n", _w, _h);
+  }
+
   destroySprite();
 
   _spr = new LGFX_Sprite(&lcd);
@@ -218,9 +218,11 @@ void UIGrid::update()
   // Recompute selection indices
   setSelectionSlot(_sel_slot);
 
-  if (_screen == Screen::Detail) {
-    lockDetailToSelection();
-  }
+  // I2: Detail is pinned to whichever entity openDetail() locked it to, not to the grid
+  // selection cursor -- re-locking here every frame would snap Detail onto whatever the
+  // grid selection happens to be (e.g. after syncSelectionToId() moves it), defeating the
+  // point of a "locked" detail view. If the locked entity ages out of the snapshot,
+  // getDetailEntity() returning nullptr already renders the "Not found / Tap to go back" state.
 
   if (_screen == Screen::Grid) drawGrid();
   else                         drawDetail();
@@ -324,11 +326,9 @@ void UIGrid::openDetail()
 {
   if (_sel_idx < 0) return;
 
+  // I2: lockDetailToSelection() already sets _detail_index/_detail_kind/_detail_index_valid
+  // from _sel_idx -- no need to set the same 3 fields again right after.
   lockDetailToSelection();
-
-  _detail_index = _items[_sel_idx].index;
-  _detail_kind = _items[_sel_idx].kind;
-  _detail_index_valid = true;
   _screen = Screen::Detail;
 }
 
@@ -469,7 +469,11 @@ void UIGrid::pollLongPress(uint32_t now_ms)
 {
   if (_touch.held_button < 0 || _touch.long_fired) return;
 
-  // Cancel if the finger drifted off the held button.
+  // Cancel if the finger drifted off the held button. M6: this is a one-way cancel --
+  // clearing held_button here means a drift-off-then-back-on before release does NOT
+  // re-arm the long-press timer. onRelease() still sees the release land back on the
+  // original _touch.held target, so the gesture is intentionally downgraded to a normal
+  // tap rather than either firing the long-press late or being dropped outright.
   const Hit cur = hitTest(_touch.x, _touch.y);
   if (cur.kind != HitKind::Bar || cur.id != _touch.held_button) {
     _touch.held_button = -1;
@@ -676,10 +680,17 @@ void UIGrid::drawHeader()
   _spr->setCursor(4, 0);
   _spr->printf("Pigtail %s n=%d", _version.c_str(), _count);
 
-  const int totalPages = (_count > 0) ? ((_count + SLOTS - 1) / SLOTS) : 1;
-  const int curPage = (_offset / SLOTS) + 1;
+  // M4: _offset is row-aligned (a multiple of COLS, via maxOffset()/syncSelectionToId()),
+  // not necessarily page-aligned (a multiple of SLOTS) -- e.g. once the list scrolls past
+  // one page, _offset can land mid-page. Deriving curPage/totalPages from rows instead of
+  // straight offset/SLOTS division keeps the indicator correct in that case.
+  const int totalRows = (_count > 0) ? ((_count + COLS - 1) / COLS) : 1;
+  const int totalPages = (totalRows + ROWS - 1) / ROWS;
+  const int curPage = (_offset / COLS) / ROWS + 1;
 
-  char buf[16];
+  // Sized for the worst case of two full-width %d's (INT_MIN is 11 chars) plus '/' and NUL,
+  // so -Wformat-truncation can't flag this even though curPage/totalPages are always small.
+  char buf[24];
   snprintf(buf, sizeof(buf), "%d/%d", curPage, totalPages);
 
   _spr->setTextDatum(lgfx::textdatum_t::top_right);
@@ -959,8 +970,7 @@ void UIGrid::drawDetail()
   // ---- Right side: avatar 48x48 top-right ----
   const int margin = 4;
 
-  const int avatarW = 48;
-  const int avatarH = 48;
+  const int avatarW = 48; // renderDetailAvatar48() draws a fixed 48x48 avatar
   const int avatarX = _w - avatarW - margin;
   const int avatarY = margin;
 

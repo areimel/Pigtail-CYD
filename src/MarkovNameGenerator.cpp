@@ -34,6 +34,11 @@ void MarkovNameGenerator::BuildChains()
 {
     _chainDictionary.clear();
 
+    // M9: BuildChains() is public and callable independently of construction; guard against
+    // _sampleList being null (it's always set by the constructor today, but this keeps a
+    // future misuse from dereferencing a null pointer instead of just no-op'ing).
+    if (!_sampleList) return;
+
     for (const std::string& word : *_sampleList)
     {
         const int L = (int)word.size();

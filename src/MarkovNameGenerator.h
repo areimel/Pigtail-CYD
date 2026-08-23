@@ -17,6 +17,13 @@ public:
                         int minLength,
                         int maxLength);
 
+    // M9: _sampleList is a non-owning pointer into the caller's vector (see below) -- it must
+    // not bind to a temporary, whose storage would be gone by the time NextName()/BuildChains()
+    // dereference it. Deleting the rvalue-ref overload turns a call like
+    // MarkovNameGenerator(std::vector<std::string>{"a","b"}, ...) into a compile error instead
+    // of a dangling pointer.
+    MarkovNameGenerator(std::vector<std::string>&&, int, int, int) = delete;
+
     std::string NextName();
     void Reset(std::uint32_t id);
 
