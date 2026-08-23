@@ -4,8 +4,10 @@
 // Panel controller (ST7789 vs ILI9341) and a handful of polarity/orientation
 // quirks vary between board batches; they are selected at compile time via
 // -DCYD_PANEL_ILI9341 / -DCYD_INVERT / -DCYD_BGR / -DCYD_ROT_OFFSET (see
-// platformio.ini and BoardConfig.h). Defaults target the ST7789, invert-on
-// "R2 / CYD2USB" variant.
+// platformio.ini and BoardConfig.h). Defaults (CYD_INVERT=0, ST7789) were
+// verified on the user's 2-USB "R2 / CYD2USB" board on 2026-08-23 via the
+// cyd-bringup sketch. If your board shows a white/blank background instead
+// of the splash colors, build with -DCYD_INVERT=1.
 #pragma once
 
 #ifndef LGFX_USE_V1
@@ -13,16 +15,17 @@
 #endif
 #include <LovyanGFX.hpp>
 
-#if defined(CYD_PANEL_ILI9341)
+// Both panel variants default to invert-off: verified on hardware for
+// ST7789 (2026-08-23, 2-USB CYD) — a board that shows a white/blank
+// background instead of the splash colors needs -DCYD_INVERT=1.
 #if !defined(CYD_INVERT)
 #define CYD_INVERT 0
 #endif
-#else
-#if !defined(CYD_INVERT)
-#define CYD_INVERT 1
-#endif
-#endif
 
+// LovyanGFX's rgb_order=true means "panel wants RGB byte order", which on
+// this hardware compensates for a physically BGR-wired panel — i.e.
+// -DCYD_BGR=1 sets rgb_order=true. Named CYD_BGR (not CYD_RGB_ORDER) to
+// match the community fix-table language ("red/blue swapped -> CYD_BGR=1").
 #if !defined(CYD_BGR)
 #define CYD_BGR 0
 #endif

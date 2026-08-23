@@ -19,6 +19,11 @@ inline void beep(unsigned freqHz, unsigned long ms)
   tone(board::SPEAKER, freqHz, ms);
 }
 
+// noTone() enqueues a TONE_END message behind whatever is already queued
+// (see cores/esp32/Tone.cpp) — it does not preempt in-flight notes. So
+// stop() latency equals however much queued playback remains, e.g. calling
+// this right after playStartupSound() can take up to that chime's full
+// ~330 ms to actually go silent.
 inline void stop()
 {
   noTone(board::SPEAKER);

@@ -175,7 +175,9 @@ void setup() {
 
   initBoardGpio();
 
-  lcd.init();
+  if (!lcd.init()) {
+    Serial.println("[lcd] init failed");
+  }
   lcd.setRotation(1);
   lcd.setColorDepth(16);
   lcd.setBrightness(BACKLIGHT);
@@ -185,8 +187,6 @@ void setup() {
   // Draw splash immediately
   drawSplashScreen();
 
-  audio::playStartupSound();
-
   if (!SPIFFS.begin(true)) {
     Serial.println("[fs] SPIFFS mount failed");
   }
@@ -194,6 +194,14 @@ void setup() {
   // UI sprite must be allocated before Wi-Fi/BLE init grabs the rest of the heap.
   g_ui.begin(&g_tracker);
   PrintHeapTelemetry("post-ui");
+
+  // audio::playStartupSound() lazily spins up Arduino-ESP32's tone task the
+  // first time it's called (~14 KB task stack + a queue), so it must run
+  // AFTER the UI sprite is allocated, not before — otherwise it competes
+  // with the sprite for the same contiguous heap. It's non-blocking (see
+  // Audio.h), so it plays in the background while g_tracker.begin() and the
+  // splash hold below run; the splash hold still covers its ~330 ms runtime.
+  audio::playStartupSound();
 
   if (!g_tracker.begin()) {
     Serial.println("DeviceTracker.begin failed");

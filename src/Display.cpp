@@ -38,6 +38,8 @@ LGFX::LGFX()
     cfg.offset_rotation = CYD_ROT_OFFSET;
     cfg.readable = false;
     cfg.invert = CYD_INVERT;
+    // rgb_order=true ("RGB") is what fixes a physically BGR-wired panel —
+    // see the CYD_BGR naming note in Display.h.
     cfg.rgb_order = CYD_BGR;
     cfg.dlen_16bit = false;
     cfg.bus_shared = false;
@@ -84,6 +86,10 @@ bool readTouch(int16_t& x, int16_t& y)
   const uint_fast8_t count = lcd.getTouch(&tp, 1);
 #if defined(CYD_TOUCH_DEBUG)
   {
+    // NOTE: raw and mapped are two separate ADC samples (getTouchRaw() is a
+    // fresh read, not a cached value from the getTouch() call above), so on
+    // a fast-moving finger they can disagree slightly. Fine for calibration
+    // debug; not a source of truth for exact per-sample correlation.
     lgfx::touch_point_t raw;
     const uint_fast8_t rawCount = lcd.getTouchRaw(&raw, 1);
     if (rawCount) {

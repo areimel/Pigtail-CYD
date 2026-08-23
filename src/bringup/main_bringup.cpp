@@ -20,6 +20,7 @@
 #define VERSION "2.0.0-cyd"
 
 static constexpr bool LOGO_HIGH_NIBBLE_FIRST = true;
+static constexpr uint8_t BACKLIGHT = 200;
 
 static inline uint8_t logoPixelIndex32x32(int x, int y)
 {
@@ -78,10 +79,12 @@ void setup()
     Serial.begin(115200);
     delay(200);
 
-    lcd.init();
+    if (!lcd.init()) {
+        Serial.println("[lcd] init failed");
+    }
     lcd.setRotation(1);
     lcd.setColorDepth(16);
-    lcd.setBrightness(200);
+    lcd.setBrightness(BACKLIGHT);
 
     lcd.startWrite();
     lcd.fillScreen(Colors::Pico8Colors[C_BLACK].raw);

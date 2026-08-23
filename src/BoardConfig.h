@@ -19,8 +19,11 @@ namespace board {
 // ---------------------------------------------------------------------------
 // Display panel (SPI TFT) — ESP32-2432S028R
 //   The board ships with EITHER an ILI9341 or an ST7789 controller depending on
-//   batch. Default is the 2-USB "R2 / CYD2USB" variant (ST7789, invert on).
-//   Select the other with -DCYD_PANEL_ILI9341. See Display.cpp.
+//   batch. Default is the 2-USB "R2 / CYD2USB" variant (ST7789). Default
+//   invert is OFF (CYD_INVERT=0) — verified correct on hardware 2026-08-23;
+//   a board that shows a white/blank background instead of the splash
+//   colors needs -DCYD_INVERT=1. Select the other panel with
+//   -DCYD_PANEL_ILI9341. See Display.h/.cpp.
 // ---------------------------------------------------------------------------
 namespace tft {
 constexpr int SCLK = 14;
@@ -52,14 +55,26 @@ constexpr int IRQ  = 36;  // input-only pin
 constexpr uint32_t SPI_FREQ_HZ = 2500000; // 2.5 MHz — XPT2046 is slow
 
 // Raw touch calibration bounds; override via -DCYD_TOUCH_X_MIN etc. at build time.
+//
+// Verified on hardware (2026-08-23, 2-USB CYD, rotation 1 / landscape) with
+// the cyd-bringup sketch: the XPT2046's raw X channel actually runs
+// TOP->BOTTOM on this panel (~560 at the top edge, ~3530 at the bottom), and
+// its raw Y channel runs LEFT->RIGHT (~405 at the left edge, ~3645 at the
+// right) — i.e. the two ADC channels are swapped relative to the panel's
+// X/Y axes once you're in landscape. LovyanGFX's x_min/x_max/y_min/y_max
+// remap raw ADC counts onto panel-space X/Y respectively (not "whichever
+// channel is physically X"), so to land raw-X (top->bottom) onto mapped-Y
+// and get correct up/down sense, x_min is intentionally GREATER than
+// x_max here — that inversion is what flips the vertical axis. Do not
+// "fix" this to x_min < x_max without re-verifying on hardware.
 #if !defined(CYD_TOUCH_X_MIN)
-#define CYD_TOUCH_X_MIN 300
+#define CYD_TOUCH_X_MIN 3600
 #endif
 #if !defined(CYD_TOUCH_X_MAX)
-#define CYD_TOUCH_X_MAX 3900
+#define CYD_TOUCH_X_MAX 480
 #endif
 #if !defined(CYD_TOUCH_Y_MIN)
-#define CYD_TOUCH_Y_MIN 200
+#define CYD_TOUCH_Y_MIN 350
 #endif
 #if !defined(CYD_TOUCH_Y_MAX)
 #define CYD_TOUCH_Y_MAX 3700
