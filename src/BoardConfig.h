@@ -19,7 +19,8 @@ namespace board {
 // ---------------------------------------------------------------------------
 // Display panel (SPI TFT) — ESP32-2432S028R
 //   The board ships with EITHER an ILI9341 or an ST7789 controller depending on
-//   batch. Select with -DCYD_PANEL_ST7789 (default is ILI9341). See Display.cpp.
+//   batch. Default is the 2-USB "R2 / CYD2USB" variant (ST7789, invert on).
+//   Select the other with -DCYD_PANEL_ILI9341. See Display.cpp.
 // ---------------------------------------------------------------------------
 namespace tft {
 constexpr int SCLK = 14;
@@ -34,6 +35,7 @@ constexpr int BL   = 21;  // Backlight (PWM-capable for brightness).
 constexpr int WIDTH  = 320; // landscape (native panel is 240x320 portrait)
 constexpr int HEIGHT = 240;
 constexpr uint32_t SPI_FREQ_HZ = 40000000; // 40 MHz write clock
+constexpr uint8_t BL_PWM_CHANNEL = 7; // Arduino tone() uses LEDC channel 0 — no clash.
 }  // namespace tft
 
 // ---------------------------------------------------------------------------
@@ -48,6 +50,28 @@ constexpr int MISO = 39;
 constexpr int CS   = 33;
 constexpr int IRQ  = 36;  // input-only pin
 constexpr uint32_t SPI_FREQ_HZ = 2500000; // 2.5 MHz — XPT2046 is slow
+
+// Raw touch calibration bounds; override via -DCYD_TOUCH_X_MIN etc. at build time.
+#if !defined(CYD_TOUCH_X_MIN)
+#define CYD_TOUCH_X_MIN 300
+#endif
+#if !defined(CYD_TOUCH_X_MAX)
+#define CYD_TOUCH_X_MAX 3900
+#endif
+#if !defined(CYD_TOUCH_Y_MIN)
+#define CYD_TOUCH_Y_MIN 200
+#endif
+#if !defined(CYD_TOUCH_Y_MAX)
+#define CYD_TOUCH_Y_MAX 3700
+#endif
+#if !defined(CYD_TOUCH_ROT)
+#define CYD_TOUCH_ROT 0
+#endif
+constexpr uint16_t RAW_X_MIN = CYD_TOUCH_X_MIN;
+constexpr uint16_t RAW_X_MAX = CYD_TOUCH_X_MAX;
+constexpr uint16_t RAW_Y_MIN = CYD_TOUCH_Y_MIN;
+constexpr uint16_t RAW_Y_MAX = CYD_TOUCH_Y_MAX;
+constexpr uint8_t  OFFSET_ROTATION = CYD_TOUCH_ROT;
 }  // namespace touch
 
 // ---------------------------------------------------------------------------
