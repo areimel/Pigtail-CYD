@@ -11,6 +11,10 @@
 
 #define VERSION "2.0.0-cyd"
 
+// Round-2 telemetry showed loopTask (Arduino-ESP32's default 8192 B stack)
+// only ever uses ~2.2 KB (hiwater=5,992 B free). Shrink it, keeping ~2.9 KB margin.
+SET_LOOP_TASK_STACK_SIZE(5120);
+
 static DeviceTracker g_tracker;
 static UIGrid g_ui(VERSION);
 
