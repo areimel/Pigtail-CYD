@@ -8,6 +8,9 @@
 #include "Icons.h"
 
 #include "Icon.h"
+#include "UIDraw.h"
+#include "UICard.h"
+#include "UISettings.h"
 #include "RetroAvatar.h"
 #include "Names.h"
 #include "MarkovNameGenerator.h"
@@ -24,96 +27,24 @@
 #include <string>
 
 // ------------------------------------------------------------
-// Small helpers
-// ------------------------------------------------------------
-namespace
-{
-  static inline void formatMac(const uint8_t mac[6], char out[18])
-  {
-      if (!mac || !out) return;
-
-      static constexpr char kHex[] = "0123456789ABCDEF";
-
-      int j = 0;
-      for (int i = 0; i < 6; ++i)
-      {
-          const uint8_t b = mac[i];
-          out[j++] = kHex[(b >> 4) & 0x0F];
-          out[j++] = kHex[b & 0x0F];
-          if (i != 5) out[j++] = ':';
-      }
-      out[j] = '\0';
-  }
-
-  static inline uint32_t HashMac32_Fnv1a(const uint8_t addr[6])
-  {
-      // FNV-1a 32-bit
-      uint32_t h = 2166136261u;
-      for (int i = 0; i < 6; ++i) {
-          h ^= (uint32_t)addr[i];
-          h *= 16777619u;
-      }
-
-      if (h == 0) h = 1;
-
-      return h;
-  }
-};
-
-// ------------------------------------------------------------
 
 UIGrid::UIGrid(const std::string &version) : _version(version){}
 UIGrid::~UIGrid() { destroySprite(); }
 
-float UIGrid::clamp01(float v) { return v < 0 ? 0 : (v > 1 ? 1 : v); }
-
-// Map RSSI (-95..-35) to 0..1
-float UIGrid::rssiTo01(int rssiDbm)
-{
-  const float lo = -95.0f;
-  const float hi = -35.0f;
-  return clamp01(((float)rssiDbm - lo) / (hi - lo));
-}
-
-Icons::IconSymbol UIGrid::typeToIconSymbol(EntityKind kind)
-{
-  switch (kind)
-  {
-    case EntityKind::BleAdv:      return Icons::IconSymbol::Bluetooth;
-    case EntityKind::WifiClient:  return Icons::IconSymbol::Wifi;
-    case EntityKind::WifiAp:      return Icons::IconSymbol::AccessPoint;
-    default:                      return Icons::IconSymbol::None;
-  }
-}
-
-// Pico-8 palette indices: BLUE=12, GREEN=11, LAVENDER=13
-uint8_t UIGrid::typeToPicoColorIndex(EntityKind kind)
-{
-  switch (kind)
-  {
-    case EntityKind::BleAdv:      return C_BLUE;
-    case EntityKind::WifiClient:  return C_GREEN;
-    case EntityKind::WifiAp:      return C_ORANGE;
-    default:                      return C_WHITE;
-  }
-}
-
-const char* UIGrid::typeToName(EntityKind kind)
-{
-  switch (kind)
-  {
-    case EntityKind::BleAdv:      return "BLE";
-    case EntityKind::WifiClient:  return "WIFI";
-    case EntityKind::WifiAp:      return "AP";
-    default:                      return "UNK";
-  }
-}
-
-const char* UIGrid::barButtonLabel(BarButton b)
+const char* UIGrid::barButtonLabel(BarButton b) const
 {
   switch (b)
   {
-    case BarButton::Mode:     return "MODE";
+    case BarButton::Mode:
+      return "MODE";
+    case BarButton::Size:
+      switch (_size)
+      {
+        case GridSize::Small:  return "SZ:S";
+        case GridSize::Large:  return "SZ:L";
+        case GridSize::Medium:
+        default:               return "SZ:M";
+      }
     case BarButton::Watch:    return "WATCH";
     case BarButton::Ignore:   return "IGNORE";
     case BarButton::Mute:     return "MUTE";
@@ -137,6 +68,10 @@ void UIGrid::begin(DeviceTracker* tracker)
   _size = st.size;
   _gridMode = st.icon_mode;
   _muted = st.muted;
+
+  // Prime the scratch image at the largest size any Avatar()/Hero() call will need (48x48,
+  // i.e. scale 4) so later scale-2/scale-4 avatar renders never trigger a heap reallocation.
+  _grid.Reset(48, 48);
 
   _offset = 0;
   _sel_slot = 0;
@@ -329,7 +264,14 @@ void UIGrid::pagePrev() { page(-1); }
 
 void UIGrid::cycleGridIconMode()
 {
-  _gridMode = (GridIconMode)(((int)_gridMode + 1) % 3);
+  if (_size == GridSize::Small) {
+    _gridMode = (GridIconMode)(((int)_gridMode + 1) % (int)GridIconMode::Count);
+  } else {
+    // Medium/Large only distinguish avatar vs. large-icon hero rendering; toggle between them.
+    _gridMode = heroIsAvatar() ? GridIconMode::LargeIconWithMac : GridIconMode::RetroAvatar;
+  }
+
+  saveSettings();
 }
 
 void UIGrid::cycleGridSize()
@@ -357,6 +299,7 @@ void UIGrid::applyGridSize(GridSize s)
   }
 
   playSound(600, 100);
+  saveSettings();
 }
 
 void UIGrid::openDetail()
@@ -404,6 +347,16 @@ void UIGrid::toggleMute()
 {
   _muted = !_muted;
   playSound(600, 100); // plays only when unmuting; playSound() itself no-ops while muted
+  saveSettings();
+}
+
+void UIGrid::saveSettings() const
+{
+  UISettingsData st;
+  st.size = _size;
+  st.icon_mode = _gridMode;
+  st.muted = _muted;
+  SaveUISettings(st);
 }
 
 void UIGrid::resetAll()
@@ -533,6 +486,10 @@ void UIGrid::onBarTap(BarButton b)
       playSound(600, 100);
       break;
 
+    case BarButton::Size:
+      cycleGridSize(); // plays its own confirm tone via applyGridSize()
+      break;
+
     case BarButton::Watch:
       toggleEntityFlag(EntityFlags::Watching, true);
       break;
@@ -629,9 +586,9 @@ Rect UIGrid::barRectFor(BarButton b)
   const int i = (int)b;
   if (i < 0 || i >= (int)BarButton::Count) return Rect{ 0, 0, 0, 0 };
 
-  if (i < 5) return Rect{ i * BAR_BTN_W, BAR_Y, BAR_BTN_W, BAR_H };
+  if (i < 6) return Rect{ i * BAR_BTN_W, BAR_Y, BAR_BTN_W, BAR_H };
 
-  const int x = 5 * BAR_BTN_W + (i - 5) * BAR_PAGE_W;
+  const int x = 6 * BAR_BTN_W + (i - 6) * BAR_PAGE_W;
   return Rect{ x, BAR_Y, BAR_PAGE_W, BAR_H };
 }
 
@@ -639,7 +596,7 @@ float UIGrid::longPressProgress(uint32_t now_ms) const
 {
   if (!_touch.down || _touch.held_button < 0 || _touch.long_fired) return 0.0f;
   const uint32_t elapsed = now_ms - _touch.down_ms;
-  return clamp01((float)elapsed / (float)LONG_PRESS_MS);
+  return UIDraw::Clamp01((float)elapsed / (float)LONG_PRESS_MS);
 }
 
 // ------------------------------------------------------------
@@ -752,7 +709,13 @@ void UIGrid::drawGrid()
     const Rect card = cardRectFor(slot);
 
     if (idx >= 0 && idx < _count)
-      drawSmallTile(card, _items[idx]);
+    {
+      const EntityView& e = _items[idx];
+      if (_size == GridSize::Small)
+        drawSmallTile(card, e);
+      else
+        UICard::DrawDeviceCard(*_spr, _icon, _grid, card, CardLayoutFor(_size), e, heroIsAvatar());
+    }
 
     if (slot == _sel_slot) {
       selCard = card;
@@ -763,8 +726,9 @@ void UIGrid::drawGrid()
   drawLoadingIndicatorIfNeeded(layout().x0, layout().y0, layout().grid_w());
 
   // Draw selection ring around the selected card
-  _spr->drawRect(selCard.x, selCard.y, selCard.w, selCard.h, C_YELLOW);
-  _spr->drawRect(selCard.x - 1, selCard.y - 1, selCard.w + 2, selCard.h + 2, C_YELLOW);
+  EntityView* sel = getGridEntity();
+  const bool selWatched = sel && HasFlag(sel->flags, EntityFlags::Watching);
+  UIDraw::SelectionRing(*_spr, selCard, selWatched);
 
   drawActionBar();
 
@@ -788,7 +752,7 @@ void UIGrid::drawLoadingIndicatorIfNeeded(int start_x, int start_y, int gridW)
   const int cy = start_y + (layout().grid_h() / 2) - 8;
 
   // Draw as 16x16 1bpp, tinted light-grey
-  renderIcon1bit16(cx, cy, Icons::IconLoading_16x16[_loading_frame], C_LIGHT_GREY, true);
+  UIDraw::Icon1bpp(*_spr, cx, cy, Icons::IconLoading_16x16[_loading_frame], 16, 16, C_LIGHT_GREY, true, 1);
 }
 
 Rect UIGrid::cardRectFor(int slot) const
@@ -801,10 +765,13 @@ Rect UIGrid::cardRectFor(int slot) const
 
 void UIGrid::drawSmallTile(const Rect& card, const EntityView& e)
 {
-  const uint8_t borderColor = HasFlag(e.flags, EntityFlags::Watching) ? C_RED : C_DARK_GREY;
+  const bool watched = HasFlag(e.flags, EntityFlags::Watching);
+  const bool ignoring = HasFlag(e.flags, EntityFlags::Ignoring);
 
-  _spr->fillRect(card.x, card.y, card.w, card.h, C_DARK_BLUE);
-  _spr->drawRect(card.x, card.y, card.w, card.h, borderColor);
+  const uint8_t fill = ignoring ? C_BLACK : C_DARK_BLUE;
+  const uint8_t border = watched ? C_RED : C_DARK_GREY;
+
+  UIDraw::CardFrame(*_spr, card, fill, border);
 
   // Note: the 32x32 icon image has its own black background pixels, which is fine for now.
   renderGridIconToSprite(card.x + 1, card.y + 1, e);
@@ -852,6 +819,7 @@ void UIGrid::drawActionBar()
         break;
 
       case BarButton::Mode:
+      case BarButton::Size:
       case BarButton::Reset:
       default:
         break;
@@ -891,19 +859,22 @@ void UIGrid::drawDetail()
   if (!_sprInit) return;
 
   _spr->fillScreen(C_BLACK);
-  _spr->setTextColor(C_LIGHT_GREY, C_BLACK);
 
   const EntityView* pe = getSelectedEntity();
+  const bool watched = pe && HasFlag(pe->flags, EntityFlags::Watching);
+
+  // Card frame over the whole info region, above the action bar.
+  const Rect panel{ 2, 2, _w - 4, BAR_Y - 4 };
+  UIDraw::CardFrame(*_spr, panel, C_DARK_BLUE, watched ? C_RED : C_DARK_GREY);
 
   if (!pe) {
+    _spr->setTextColor(C_LIGHT_GREY, C_DARK_BLUE);
     _spr->setTextSize(2);
-    _spr->setCursor(4, 4);
+    _spr->setCursor(6, 6);
     _spr->print("Not found.");
 
-    _spr->setTextColor(C_LIGHT_GREY, C_BLACK);
     _spr->setTextSize(1);
-
-    _spr->setCursor(4, BAR_Y - 12);
+    _spr->setCursor(6, BAR_Y - 12);
     _spr->print("Tap to go back");
 
     drawActionBar();
@@ -913,39 +884,36 @@ void UIGrid::drawDetail()
 
   const EntityView& e = *pe;
 
-  // ---- Type icon + color (BT=blue, WiFi=green, AP=lavender) ----
-  const uint8_t* iconData = Icons::Get16x16(typeToIconSymbol(e.kind));
-  int iconColorIndex = typeToPicoColorIndex(e.kind);
-
-  uint32_t id = HashMac32_Fnv1a(e.addr);
-
-  bool isMacRandomized = IsMacRandomized(e.addr);
-  std::string vendorStr = VendorToString(e.vendor);
-
-  if (e.vendor != Vendor::Unknown) {
-    iconData = Icons::Get16x16(e.vendor);
-    iconColorIndex = Colors::VendorColorIndices[static_cast<int>(e.vendor)];
-  }
+  const uint32_t id = UIDraw::HashMac32_Fnv1a(e.addr);
+  const bool isMacRandomized = IsMacRandomized(e.addr);
+  const std::string vendorStr = VendorToString(e.vendor);
 
   // ---- Retro name ----
   _icon.Reset(id);
   const std::string name = _icon.Name();
 
-  // ---- Header requested layout ----
-  renderIcon1bit16(4, 4, iconData, iconColorIndex, false);
+  // ---- Hero image: 48px box, top-right ----
+  const uint8_t* icon16 = nullptr;
+  uint8_t heroColor = C_BLUE;
+  UIDraw::HeroIconAndColor(e, icon16, heroColor);
 
-  _spr->setTextSize(2);                 // name bigger
-  _spr->setCursor(25, 5);
+  static constexpr int kHeroBox = 48;
+  UIDraw::Hero(*_spr, _icon, _grid, _w - kHeroBox - 6, 6, kHeroBox, id, heroIsAvatar(), icon16, heroColor);
+
+  // ---- Name ----
+  _spr->setTextColor(C_WHITE, C_DARK_BLUE);
+  _spr->setTextSize(2);
+  _spr->setCursor(6, 6);
   _spr->printf("%s", name.c_str());
 
-  _spr->setTextColor(C_WHITE, C_BLACK);
+  _spr->setTextColor(C_WHITE, C_DARK_BLUE);
   _spr->setTextSize(1);
 
-  int offX = 4;
-  int offY = 28;
+  int offX = 6;
+  int offY = 30;
 
   char mac[18] = {};
-  formatMac(e.addr, mac);
+  UIDraw::FormatMac(e.addr, mac);
 
   if (e.ssid_len > 0) {
     _spr->setCursor(offX, offY);
@@ -1007,50 +975,25 @@ void UIGrid::drawDetail()
   _spr->printf("Score: %.1f", (double)e.score);
   offY += 12;
 
-  // ---- Right side: avatar 48x48 top-right ----
-  const int margin = 4;
-
-  const int avatarW = 48; // renderDetailAvatar48() draws a fixed 48x48 avatar
-  const int avatarX = _w - avatarW - margin;
-  const int avatarY = margin;
-
-  renderDetailAvatar48(avatarX, avatarY, id);
-
   // Footer
-  _spr->setTextColor(C_LIGHT_GREY, C_BLACK);
-  _spr->setCursor(4, BAR_Y - 12);
+  _spr->setTextColor(C_LIGHT_GREY, C_DARK_BLUE);
+  _spr->setCursor(6, BAR_Y - 12);
   _spr->print("Tap to go back");
 
   offY = BAR_Y - 12;
 
   // Right justified type
-  const char* typeStr = typeToName(e.kind);
-  _spr->setCursor(_w - 4 - (strlen(typeStr) * 6), offY);
+  const char* typeStr = UIDraw::KindName(e.kind);
+  _spr->setCursor(_w - 4 - (int)(strlen(typeStr) * 6), offY);
   _spr->print(typeStr);
 
   offY -= 18;
 
-  if (HasFlag(e.flags, EntityFlags::Watching)) {
-    renderIcon1bit16(_w - 16 - 4, offY, Icons::Get16x16(Icons::IconSymbol::Watching), C_RED, false);
-    offY -= 18;
-  }
-  else if (HasFlag(e.flags, EntityFlags::Ignoring)) {
-    renderIcon1bit16(_w - 16 - 4, offY, Icons::Get16x16(Icons::IconSymbol::Ignoring), C_YELLOW, false);
-    offY -= 18;
-  }
-
-  if (e.tracker_type != TrackerType::Unknown) {
-    renderIcon1bit16(_w - 16 - 4, offY, Icons::Get16x16(Icons::IconSymbol::Tracker), C_YELLOW, false);
-    offY -= 18;
-  }
-
-  if (e.glasses_type != GlassesType::Unknown) {
-    renderIcon1bit16(_w - 16 - 4, offY, Icons::Get16x16(Icons::IconSymbol::Glasses), C_PINK, false);
-    offY -= 18;
-  }
-
-  if (e.flock_type != FlockType::Unknown) {
-    renderIcon1bit16(_w - 16 - 4, offY, Icons::Get16x16(Vendor::Flock), C_GREEN, false);
+  // Status icon stack, bottom-right.
+  UIDraw::Badge badges[UIDraw::kMaxBadges];
+  const int nBadges = UIDraw::CollectBadges(e, badges);
+  for (int i = 0; i < nBadges; ++i) {
+    UIDraw::Icon1bpp(*_spr, _w - 16 - 4, offY, badges[i].icon16, 16, 16, badges[i].color, true, 1);
     offY -= 18;
   }
 
@@ -1074,73 +1017,66 @@ void UIGrid::renderGridIconToSprite(int dstX, int dstY, const EntityView& e)
   }
 
   // bar1Value must be 0..1 based on RSSI (no dB text overlay)
-  const float bar1 = rssiTo01(e.rssi);
+  const float bar1 = UIDraw::RssiTo01(e.rssi);
 
   // bar2Value: keep score normalized as a useful second metric
-  const float bar2 = clamp01((float)e.score / 100.0f);
+  const float bar2 = UIDraw::Clamp01((float)e.score / 100.0f);
 
   // If EntityView has MAC, replace here
   char mac[18] = {};
-  formatMac(e.addr, mac);
+  UIDraw::FormatMac(e.addr, mac);
 
-  uint32_t id = HashMac32_Fnv1a(e.addr);
+  const uint32_t id = UIDraw::HashMac32_Fnv1a(e.addr);
 
-  const Icons::IconSymbol iconSymbol = typeToIconSymbol(e.kind);
+  const Icons::IconSymbol iconSymbol = UIDraw::KindSymbol(e.kind);
+  const uint8_t typeColor = UIDraw::KindColor(e.kind);
 
-  const std::uint8_t* largeIcon = e.vendor != Vendor::Unknown ? Icons::Get16x16(e.vendor) : Icons::Get16x16(iconSymbol);
-  const uint8_t typeColor = typeToPicoColorIndex(e.kind);
-
-  const std::uint8_t* small1Icon = Icons::Get8x8(Icons::IconSymbol::None);
-  const std::uint8_t* small2Icon = Icons::Get8x8(Icons::IconSymbol::None);
-
-  std::uint8_t bar1ColorIndex = C_BLUE;
-  std::uint8_t bar2ColorIndex = C_LAVENDER;
-
+  // Large icon: vendor icon+colour when known, else the type symbol+colour (same rule the
+  // Detail hero uses).
+  const std::uint8_t* largeIcon = nullptr;
   std::uint8_t largeIconColorIndex = C_BLUE;
+  UIDraw::HeroIconAndColor(e, largeIcon, largeIconColorIndex);
+
+  UIDraw::Badge badges[UIDraw::kMaxBadges];
+  const int nBadges = UIDraw::CollectBadges(e, badges);
+  const bool hasWatchOrIgnore = HasFlag(e.flags, EntityFlags::Watching) || HasFlag(e.flags, EntityFlags::Ignoring);
+
+  // Slot 1: watch/ignore badge only.
+  const std::uint8_t* small1Icon = Icons::Get8x8(Icons::IconSymbol::None);
   std::uint8_t smallIcon1ColorIndex = C_BLUE;
+  if (hasWatchOrIgnore)
+  {
+    small1Icon = badges[0].icon8;
+    smallIcon1ColorIndex = badges[0].color;
+  }
+
+  // Slot 2: last of tracker/glasses/flock badges ("last wins" reproduces the previous
+  // glasses-over-tracker precedence and additionally surfaces Flock); falls back to the
+  // type symbol when RetroAvatarWithMac, or when LargeIconWithMac with a known vendor.
+  const std::uint8_t* small2Icon = Icons::Get8x8(Icons::IconSymbol::None);
   std::uint8_t smallIcon2ColorIndex = C_BLUE;
 
-  if (HasFlag(e.flags, EntityFlags::Watching))
-  {
-    small1Icon = Icons::Get8x8(Icons::IconSymbol::Watching);
-    smallIcon1ColorIndex = C_RED;
-  }
-  else if (HasFlag(e.flags, EntityFlags::Ignoring))
-  {
-    small1Icon = Icons::Get8x8(Icons::IconSymbol::Ignoring);
-    smallIcon1ColorIndex = C_YELLOW;
-  }
+  int lastOther = -1;
+  for (int i = hasWatchOrIgnore ? 1 : 0; i < nBadges; ++i) lastOther = i;
 
-  if (iconType == Icon::IconType::RetroAvatarWithMac)
+  if (lastOther >= 0)
+  {
+    small2Icon = badges[lastOther].icon8;
+    smallIcon2ColorIndex = badges[lastOther].color;
+  }
+  else if (iconType == Icon::IconType::RetroAvatarWithMac)
   {
     small2Icon = Icons::Get8x8(iconSymbol);
     smallIcon2ColorIndex = typeColor;
   }
-  else if (iconType == Icon::IconType::LargeIconWithMac)
+  else if (iconType == Icon::IconType::LargeIconWithMac && e.vendor != Vendor::Unknown)
   {
-    if (e.vendor != Vendor::Unknown)
-    {
-      largeIconColorIndex = Colors::VendorColorIndices[static_cast<int>(e.vendor)];
-      small2Icon = Icons::Get8x8(iconSymbol);
-      smallIcon2ColorIndex = typeColor;
-    }
-    else
-    {
-      largeIconColorIndex = typeColor;
-    }
+    small2Icon = Icons::Get8x8(iconSymbol);
+    smallIcon2ColorIndex = typeColor;
   }
 
-  if (e.tracker_type != TrackerType::Unknown)
-  {
-    small2Icon = Icons::Get8x8(Icons::IconSymbol::Tracker);
-    smallIcon2ColorIndex = C_YELLOW;
-  }
-
-  if (e.glasses_type != GlassesType::Unknown)
-  {
-    small2Icon = Icons::Get8x8(Icons::IconSymbol::Glasses);
-    smallIcon2ColorIndex = C_PINK;
-  }
+  const std::uint8_t bar1ColorIndex = C_BLUE;
+  const std::uint8_t bar2ColorIndex = C_LAVENDER;
 
   _icon.Reset(id, mac);
   _icon.DrawIcon(iconType,
@@ -1157,53 +1093,4 @@ void UIGrid::renderGridIconToSprite(int dstX, int dstY, const EntityView& e)
   );
 
   _spr->pushImage(dstX, dstY, _icon.ImageW(), _icon.ImageH(), _icon.Pixels().data(), lgfx::palette_4bit, Colors::Pico8Colors);
-}
-
-void UIGrid::renderDetailAvatar48(int dstX, int dstY, uint32_t id)
-{
-  // Render a 48x48 avatar at SCALE_4X into a Indexed4bppImage, then blit to sprite.
-  static constexpr int aw = 48;
-  static constexpr int ah = 48;
-
-  _grid.Reset(aw, ah);
-
-  _icon.Reset(id);
-  _icon.DrawAvatar(_grid, 0, 0, SCALE_4X);
-
-  _spr->pushImage(dstX, dstY, aw, ah, _grid.Raw().data(), lgfx::palette_4bit, Colors::Pico8Colors);
-}
-
-static void expand1bpp_to_4bpp_16x16(uint8_t* out4bpp, const uint8_t* in1bpp, uint8_t onIndex)
-{
-  // 16x16 @4bpp = 128 bytes (2 pixels/byte)
-  // Assume MSB-first within each byte: bit 7 is x=0, bit 0 is x=7
-  for (int y = 0; y < 16; ++y)
-  {
-    const uint8_t* row = in1bpp + y * 2; // 16px => 2 bytes/row
-    for (int x = 0; x < 16; ++x)
-    {
-      const int byteIndex = x >> 3;
-      const int bit = 7 - (x & 7);
-      const bool on = (row[byteIndex] >> bit) & 1;
-
-      const uint8_t idx = on ? (onIndex & 0x0F) : 0;
-
-      const int p = y * 16 + x;
-      uint8_t& b = out4bpp[p >> 1];
-      if (p & 1) b = (b & 0xF0) | idx;        // low nibble
-      else       b = (idx << 4) | (b & 0x0F); // high nibble
-    }
-  }
-}
-
-void UIGrid::renderIcon1bit16(int dstX, int dstY, const uint8_t* iconData, uint8_t picoColorIndex, bool transparent)
-{
-  static uint8_t tmp4bpp[16 * 16 / 2] = {};
-  expand1bpp_to_4bpp_16x16(tmp4bpp, iconData, picoColorIndex);
-
-  // Treat index 0 as transparent if your pushImage overload supports it:
-  if (transparent)
-    _spr->pushImage(dstX, dstY, 16, 16, tmp4bpp, C_BLACK, lgfx::palette_4bit, Colors::Pico8Colors);
-  else
-    _spr->pushImage(dstX, dstY, 16, 16, tmp4bpp, lgfx::palette_4bit, Colors::Pico8Colors);
 }

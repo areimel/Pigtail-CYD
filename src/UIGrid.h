@@ -27,7 +27,7 @@ private:
   enum class Screen : uint8_t { Grid, Detail };
 
   // Bottom action bar buttons, left to right.
-  enum class BarButton : int8_t { None = -1, Mode = 0, Watch, Ignore, Mute, Reset, PagePrev, PageNext, Count };
+  enum class BarButton : int8_t { None = -1, Mode = 0, Size, Watch, Ignore, Mute, Reset, PagePrev, PageNext, Count };
 
   enum class HitKind : uint8_t { None, Bar, Tile, Content };
 
@@ -55,7 +55,8 @@ private:
 
 private:
   // Grid: a runtime-selectable NxM grid of bordered cards (Small/Medium/Large, see
-  // GridLayout.h), above a 320x32 bottom action bar.
+  // GridLayout.h), above a 320x32 bottom action bar, 8 x 40 px buttons (Mode/Size/Watch/
+  // Ignore/Mute/Reset + Prev/Next page).
   GridSize _size = GridSize::Medium;
   const GridLayout& layout() const { return GridLayoutFor(_size); }
   int  cols()  const { return layout().cols; }
@@ -68,7 +69,7 @@ private:
 
   static constexpr int BAR_H      = 32;
   static constexpr int BAR_Y      = board::tft::HEIGHT - BAR_H; // 208
-  static constexpr int BAR_BTN_W  = 48; // Mode / Watch / Ignore / Mute / Reset
+  static constexpr int BAR_BTN_W  = 40; // Mode / Size / Watch / Ignore / Mute / Reset
   static constexpr int BAR_PAGE_W = 40; // < / >
 
   static constexpr uint32_t TOUCH_DEBOUNCE_MS  = 30;
@@ -96,8 +97,6 @@ private:
 
   // Icon rendering
   void renderGridIconToSprite(int dstX, int dstY, const EntityView& e);
-  void renderDetailAvatar48(int dstX, int dstY, uint32_t id);
-  void renderIcon1bit16(int dstX, int dstY, const uint8_t* iconData, uint8_t picoColorIndex, bool transparent);
 
   // Selection / navigation
   void setSelectionSlot(int slot);
@@ -119,6 +118,9 @@ private:
   void toggleMute();
   void resetAll();
 
+  // Persist size/icon-mode/mute to /pt_uisettings.json.
+  void saveSettings() const;
+
   // Touch pipeline (see handleTouch())
   void onPress(uint32_t now_ms);
   void onRelease(uint32_t now_ms);
@@ -132,13 +134,7 @@ private:
   static Rect barRectFor(BarButton b);
   float       longPressProgress(uint32_t now_ms) const;
 
-  static Icons::IconSymbol typeToIconSymbol(EntityKind kind);
-  static uint8_t           typeToPicoColorIndex(EntityKind kind);
-  static const char*       typeToName(EntityKind kind);
-  static const char*       barButtonLabel(BarButton b);
-
-  static float rssiTo01(int rssiDbm);
-  static float clamp01(float v);
+  const char* barButtonLabel(BarButton b) const;
 
 private:
   Icon _icon;
