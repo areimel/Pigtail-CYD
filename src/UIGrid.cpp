@@ -1,6 +1,9 @@
 // UIGrid.cpp
 #include "UIGrid.h"
 
+#include "Display.h"
+#include "Audio.h"
+
 #include "Colors.h"
 #include "Icons.h"
 
@@ -128,13 +131,10 @@ void UIGrid::begin(DeviceTracker* tracker)
 
   setSelectionSlot(0);
 }
+
 void UIGrid::createSprite()
 {
   if (_sprInit) return;
-
-  auto& lcd = M5Cardputer.Display;
-  
-  lcd.setColorDepth(8); // RGB332
 
   _w = lcd.width();
   _h = lcd.height();
@@ -179,20 +179,18 @@ void UIGrid::destroySprite()
 void UIGrid::pushFrame()
 {
   if (!_sprInit) return;
-  M5Cardputer.Display.startWrite();
+  lcd.startWrite();
   _spr->pushSprite(0, 0);
-  M5Cardputer.Display.endWrite();
+  lcd.endWrite();
 }
 
 // ------------------------------------------------------------
 
-void UIGrid::update(float stationary_ratio)
+void UIGrid::update()
 {
-  (void)stationary_ratio; // currently not used; keep for future
-
   if (!_tracker) return;
 
-  _count = _tracker->buildSnapshot(_items, 256, stationary_ratio);
+  _count = _tracker->buildSnapshot(_items, 256);
 
   // Keep cursor on the same device as list updates
   syncSelectionToId();
@@ -216,45 +214,6 @@ void UIGrid::update(float stationary_ratio)
 
   if (_screen == Screen::Grid) drawGrid();
   else                         drawDetail();
-}
-
-void UIGrid::updateBatteryIfDue()
-{
-  const uint32_t ms = millis();
-  if (_battery_level < 0 || (ms - _battery_last_ms) >= BATTERY_UPDATE_MS)
-  {
-    _battery_last_ms = ms;
-    _battery_charging = false; // M5Cardputer.Power.isCharging();
-    _battery_level = M5Cardputer.Power.getBatteryLevel(); // 0..100
-    if (_battery_level < 0) _battery_level = 0;
-    if (_battery_level > 100) _battery_level = 100;
-  }
-}
-
-void UIGrid::drawBatteryIndicator()
-{
-  if (!_sprInit) return;
-  if (_battery_level < 0) return;
-
-  // Map 0..100 to 5 icons
-  int idx = 0;
-  if      (_battery_level >= 81) idx = 4;
-  else if (_battery_level >= 61) idx = 3;
-  else if (_battery_level >= 41) idx = 2;
-  else if (_battery_level >= 21) idx = 1;
-  else                           idx = 0;
-
-  // Simple "charging" affordance: blink between level and full, and tint yellow.
-  uint8_t color = _battery_charging ? C_YELLOW : C_WHITE;
-  if (_battery_charging) {
-    if (((millis() / 400) & 1) == 0) idx = 4;
-  }
-
-  const int margin = 2;
-  const int x = _w - margin - 8;
-  const int y = 0; // header line
-
-  renderIcon1bit8(x, y, Icons::IconBattery_8x8[idx], color, false);
 }
 
 void UIGrid::setSelectionSlot(int slot)
@@ -313,10 +272,9 @@ void UIGrid::syncSelectionToId()
 
 // ------------------------------------------------------------
 
-void UIGrid::toggleGridIconMode()
+void UIGrid::cycleGridIconMode()
 {
-  const int m = (int)_gridMode;
-  _gridMode = (GridIconMode)((m + 1) % 3);
+  _gridMode = (GridIconMode)(((int)_gridMode + 1) % 3);
 }
 
 void UIGrid::openDetail()
@@ -338,208 +296,6 @@ void UIGrid::closeDetail()
 }
 
 // ------------------------------------------------------------
-
-void UIGrid::cycleGridIconMode()
-{
-  _gridMode = (GridIconMode)(((int)_gridMode + 1) % 3); // or however you store it
-}
-
-void UIGrid::handleKeyboard(Keyboard_Class& kb)
-{
-  const auto& ks = kb.keysState();
-
-  const bool esc   = kb.isKeyPressed('`');
-  const bool enter = ks.enter;
-  const bool back  = ks.del;
-
-  // ESC = full reset/clear list (works from either screen)
-  if (esc) {
-    if (_tracker) _tracker->reset();
-
-    _screen = Screen::Grid;
-    _detail_index_valid = false;
-    _sel_index_valid = false;
-
-    _offset = 0;
-    setSelectionSlot(0);
-    playSound(800, 100);
-    return;
-  }
-
-  // Space cycles icon mode (grid view only)
-  const bool space = ks.space || kb.isKeyPressed(' ');
-  if (_screen == Screen::Grid && space) {
-    cycleGridIconMode();
-    playSound(600, 100);
-    // do NOT return; allow other keys in same event (rare, but harmless)
-  }
-
-  // Navigation: use isKeyPressed so we do not depend on ks.word being populated.
-  const bool up    = kb.isKeyPressed(';') || kb.isKeyPressed(':');
-  const bool down  = kb.isKeyPressed('.') || kb.isKeyPressed('>');
-  const bool left  = kb.isKeyPressed(',') || kb.isKeyPressed('<');
-  const bool right = kb.isKeyPressed('/') || kb.isKeyPressed('?');
-  const bool wKey  = kb.isKeyPressed('w') || kb.isKeyPressed('W');
-  const bool iKey  = kb.isKeyPressed('i') || kb.isKeyPressed('I');
-  const bool kKey  = kb.isKeyPressed('k') || kb.isKeyPressed('K');
-  const bool sKey  = kb.isKeyPressed('s') || kb.isKeyPressed('S');
-
-  if (sKey) {
-    _muted = !_muted;
-    if (!_muted) playSound(600, 100); // confirmation beep when unmuting
-    return;
-  }
-
-  switch(_screen) {
-    case Screen::Grid:
-      {
-        // BACK in GRID = home (top-left). In detail it remains "back".
-        if (back) {
-          _offset = 0;
-          setSelectionSlot(0);
-          playSound(800, 100);
-          return;
-        }
-
-        if      (up)    { nav(0, -1); playSound(800, 50); }
-        else if (down)  { nav(0, +1); playSound(800, 50); }
-        else if (left)  { nav(-1, 0); playSound(800, 50); }
-        else if (right) { nav(+1, 0); playSound(800, 50); }
-        else if (enter) { openDetail(); playSound(1000, 100); }
-        else if (wKey) {
-          EntityView * pe = getSelectedEntity();
-          if (pe) {
-            // Toggle "watching" flag
-            if (HasFlag(pe->flags, EntityFlags::Watching)) {
-                ClearFlag(pe->flags, EntityFlags::Watching);
-              } else {
-                ClearFlag(pe->flags, EntityFlags::Ignoring);
-                SetFlag(pe->flags, EntityFlags::Watching);
-              }
-            _tracker->updateEntity(pe);
-            _tracker->writeIgnorelist();
-            _tracker->writeWatchlist();
-            playSound(600, 100);
-          }
-        }
-        else if (iKey) {
-          EntityView * pe = getSelectedEntity();
-          if (pe) {
-            // Toggle "ignoring" flag
-            if (HasFlag(pe->flags, EntityFlags::Ignoring)) {
-                ClearFlag(pe->flags, EntityFlags::Ignoring);
-              } else {
-                ClearFlag(pe->flags, EntityFlags::Watching);
-                SetFlag(pe->flags, EntityFlags::Ignoring);
-              }
-            _tracker->updateEntity(pe);
-            _tracker->writeIgnorelist();
-            _tracker->writeWatchlist();
-            playSound(600, 100);
-          }
-        }
-        else if (kKey) {
-            _tracker->writeWatchlistKml();
-            playSound(1000, 100);
-        }
-        
-      } break;
-
-    case Screen::Detail:
-      {
-        // detail view
-        if (enter || back) {
-          closeDetail();
-          playSound(800, 100);
-        } else {
-          if      (up)    { nav(0, -1); playSound(800, 50); }
-          else if (down)  { nav(0, +1); playSound(800, 50); }
-          else if (left)  { nav(-1, 0); playSound(800, 50); }
-          else if (right) { nav(+1, 0); playSound(800, 50); }
-          else if (wKey) {
-            EntityView* pe = getSelectedEntity();
-            if (pe) {
-              // Toggle "watching" flag
-              if (HasFlag(pe->flags, EntityFlags::Watching)) {
-                ClearFlag(pe->flags, EntityFlags::Watching);
-              } else {
-                ClearFlag(pe->flags, EntityFlags::Ignoring);
-                SetFlag(pe->flags, EntityFlags::Watching);
-              }
-              _tracker->updateEntity(pe);
-              _tracker->writeIgnorelist();
-              _tracker->writeWatchlist();
-              playSound(600, 100);
-            }
-          }
-          else if (iKey) {
-            EntityView* pe = getSelectedEntity();
-            if (pe) {
-              // Toggle "ignoring" flag
-              if (HasFlag(pe->flags, EntityFlags::Ignoring)) {
-                ClearFlag(pe->flags, EntityFlags::Ignoring);
-              } else {
-                ClearFlag(pe->flags, EntityFlags::Watching);
-                SetFlag(pe->flags, EntityFlags::Ignoring);
-              }
-              _tracker->updateEntity(pe);
-              _tracker->writeIgnorelist();
-              _tracker->writeWatchlist();
-              playSound(600, 100);
-            }
-          }
-          else if (kKey) {
-            _tracker->writeWatchlistKml();
-            playSound(1000, 100);
-          }
-        }
-      } break;
-
-    default:
-      break;
-  }
-}
-
-void UIGrid::pollLongPress(Keyboard_Class& kb)
-{
-  const uint32_t now = millis();
-  const bool wHeld = kb.isKeyPressed('w') || kb.isKeyPressed('W');
-  const bool iHeld = kb.isKeyPressed('i') || kb.isKeyPressed('I');
-
-  // --- W long-press: clear watchlist ---
-  if (wHeld) {
-    if (_w_press_start_ms == 0) {
-      _w_press_start_ms = now;
-      _w_long_fired = false;
-    } else if (!_w_long_fired && (now - _w_press_start_ms >= LONG_PRESS_MS)) {
-      _w_long_fired = true;
-      if (_tracker) _tracker->clearWatchlist();
-      playSound(1200, 200);
-      delay(150);
-      playSound(800, 200);
-    }
-  } else {
-    _w_press_start_ms = 0;
-    _w_long_fired = false;
-  }
-
-  // --- I long-press: clear ignorelist ---
-  if (iHeld) {
-    if (_i_press_start_ms == 0) {
-      _i_press_start_ms = now;
-      _i_long_fired = false;
-    } else if (!_i_long_fired && (now - _i_press_start_ms >= LONG_PRESS_MS)) {
-      _i_long_fired = true;
-      if (_tracker) _tracker->clearIgnorelist();
-      playSound(1200, 200);
-      delay(150);
-      playSound(800, 200);
-    }
-  } else {
-    _i_press_start_ms = 0;
-    _i_long_fired = false;
-  }
-}
 
 void UIGrid::lockDetailToSelection()
 {
@@ -584,89 +340,6 @@ EntityView* UIGrid::getSelectedEntity()
   return getGridEntity();
 }
 
-void UIGrid::nav(int dx, int dy)
-{
-  if (_count <= 0) return;
-
-  // Row-aligned max_offset so the grid stays stable.
-  int max_offset = 0;
-  if (_count > SLOTS) {
-    const int lastRow = (_count - 1) / COLS;
-    const int firstVisibleRow = std::max(0, lastRow - (ROWS - 1));
-    max_offset = firstVisibleRow * COLS;
-  }
-
-  const int col = _sel_slot % COLS;
-  const int row = _sel_slot / COLS;
-
-  // -------------------------
-  // Horizontal (no wrap)
-  // -------------------------
-  if (dx != 0 && dy == 0)
-  {
-    const int curIndex = _offset + _sel_slot;
-    const int newIndex = curIndex + dx;
-
-    if (newIndex < 0 || newIndex >= _count)
-      return; // no wrap at ends
-
-    // Ensure visible by scrolling whole rows.
-    while (newIndex < _offset) {
-      _offset = std::max(0, _offset - COLS);
-    }
-    while (newIndex >= _offset + SLOTS) {
-      _offset = std::min(max_offset, _offset + COLS);
-    }
-
-    setSelectionSlot(newIndex - _offset);
-
-    // If we're in detail view, follow selection.
-    if (_screen == Screen::Detail) lockDetailToSelection();
-    return;
-  }
-
-  // -------------------------
-  // Vertical (row/col + scroll)
-  // -------------------------
-  if (dy != 0 && dx == 0)
-  {
-    int newOffset = _offset;
-    int targetRow = row + dy;
-    bool scrolled = false;
-
-    if (targetRow < 0) {
-      if (newOffset >= COLS) { newOffset -= COLS; scrolled = true; targetRow = 0; }
-      else return; // top boundary, no wrap
-    }
-    else if (targetRow >= ROWS) {
-      if (newOffset < max_offset) { newOffset += COLS; scrolled = true; targetRow = ROWS - 1; }
-      else return; // bottom boundary, no wrap (THIS FIXES YOUR "JUMPS TO END")
-    }
-
-    int targetSlot  = targetRow * COLS + col;
-    int targetIndex = newOffset + targetSlot;
-
-    if (targetIndex >= _count) {
-      // Only clamp to last item if we actually scrolled.
-      if (!scrolled) return;
-
-      const int lastIndex = _count - 1;
-      newOffset = max_offset;                 // show the final page (row-aligned)
-      targetIndex = lastIndex;
-      targetSlot  = targetIndex - newOffset;  // slot on that final page
-      if (targetSlot < 0) targetSlot = 0;
-      if (targetSlot >= SLOTS) targetSlot = SLOTS - 1;
-    }
-
-    _offset = newOffset;
-    setSelectionSlot(targetIndex - _offset);
-
-    // If we're in detail view, follow selection.
-    if (_screen == Screen::Detail) lockDetailToSelection();
-    return;
-  }
-}
-
 // ------------------------------------------------------------
 // Drawing
 // ------------------------------------------------------------
@@ -682,10 +355,6 @@ void UIGrid::drawGrid()
   _spr->setTextColor(C_WHITE, C_BLACK);
   _spr->setCursor(4, 0);
   _spr->printf("Pigtail %s n=%d", _version.c_str(), _count);
-
-  // Battery (grid mode only, cached)
-  updateBatteryIfDue();
-  drawBatteryIndicator();
 
   // Fit 4*32 = 128 into 135 with minimal vertical margin.
   // start_y = 7 -> 7 + 128 = 135 exactly. No padding between rows.
@@ -759,7 +428,7 @@ void UIGrid::drawTile(int slot, int x, int y)
 void UIGrid::playSound(int frequency, int duration)
 {
   if (_muted) return;
-  M5Cardputer.Speaker.tone(frequency, duration);
+  audio::beep((unsigned)frequency, (unsigned long)duration);
 }
 
 void UIGrid::drawDetail()
@@ -779,7 +448,7 @@ void UIGrid::drawDetail()
 
     _spr->setTextColor(C_LIGHT_GREY, C_BLACK);
     _spr->setTextSize(1);
-  
+
     _spr->setCursor(4, _h - 12);
     _spr->print("Enter/Del/Esc: back");
     pushFrame();
@@ -882,18 +551,6 @@ void UIGrid::drawDetail()
   _spr->printf("Score: %.1f", (double)e.score);
   offY += 12;
 
-  offY += 4;
-
-  if (HasFlag(e.flags, EntityFlags::HasGeo)) {
-    _spr->setCursor(offX, offY);
-    _spr->printf("Lat: %.6f", e.lat);
-    offY += 12;
-
-    _spr->setCursor(offX, offY);
-    _spr->printf("Lon: %.6f", e.lon);
-    offY += 12;
-  }
-
   // ---- Right side: avatar 48x48 top-right ----
   const int margin = 4;
 
@@ -942,11 +599,6 @@ void UIGrid::drawDetail()
     offY -= 18;
   }
 
-  if (HasFlag(e.flags, EntityFlags::HasGeo)) {
-    renderIcon1bit16(_w - 16 - 4, offY, Icons::Get16x16(Icons::IconSymbol::Gps), C_BLUE, false);
-    offY -= 18;
-  }
-
   pushFrame();
 }
 
@@ -956,8 +608,6 @@ void UIGrid::drawDetail()
 
 void UIGrid::renderGridIconToSprite(int dstX, int dstY, const EntityView& e)
 {
-  //if (!_buf8) return;
-
   Icon::IconType iconType = Icon::IconType::LargeIconWithMac;
   switch (_gridMode)
   {
@@ -975,10 +625,6 @@ void UIGrid::renderGridIconToSprite(int dstX, int dstY, const EntityView& e)
   // If EntityView has MAC, replace here
   char mac[18] = {};
   formatMac(e.addr, mac);
-  std::string macStr = std::string(mac);
-
-  bool isMacRandomized = IsMacRandomized(e.addr);
-  std::string vendorStr = VendorToString(e.vendor);
 
   uint32_t id = HashMac32_Fnv1a(e.addr);
 
@@ -996,11 +642,6 @@ void UIGrid::renderGridIconToSprite(int dstX, int dstY, const EntityView& e)
   std::uint8_t largeIconColorIndex = C_BLUE;
   std::uint8_t smallIcon1ColorIndex = C_BLUE;
   std::uint8_t smallIcon2ColorIndex = C_BLUE;
-
-  if (HasFlag(e.flags, EntityFlags::HasGeo))
-  {
-    small1Icon = Icons::Get8x8(Icons::IconSymbol::Gps);
-  }
 
   if (HasFlag(e.flags, EntityFlags::Watching))
   {

@@ -3,7 +3,8 @@
 
 #include <cstdint>
 
-#include <M5Cardputer.h>
+#include <LovyanGFX.hpp>
+
 #include "DeviceTracker.h"
 #include "Icons.h"
 #include "Icon.h"
@@ -15,10 +16,8 @@ public:
   ~UIGrid();
 
   void begin(DeviceTracker* tracker);
-  void update(float stationary_ratio);
+  void update();
   void cycleGridIconMode();
-  void handleKeyboard(Keyboard_Class& kb);
-  void pollLongPress(Keyboard_Class& kb);
 
 private:
   enum class Screen : uint8_t { Grid, Detail };
@@ -38,8 +37,7 @@ private:
   static constexpr int TILE  = 32;
 
   // UI timing (ms)
-  static constexpr uint32_t BATTERY_UPDATE_MS = 5000; // battery read interval
-  static constexpr uint32_t LOADING_ANIM_MS   = 120;  // loading spinner frame time
+  static constexpr uint32_t LOADING_ANIM_MS = 120; // loading spinner frame time
 
   // Sprite
   void createSprite();
@@ -53,8 +51,6 @@ private:
   void playSound(int frequency, int duration);
 
   // Overlays (grid mode)
-  void updateBatteryIfDue();
-  void drawBatteryIndicator();
   void drawLoadingIndicatorIfNeeded(int start_x, int start_y, int gridW);
 
   // Icon rendering
@@ -70,8 +66,6 @@ private:
   EntityView* getGridEntity();
   EntityView* getDetailEntity();
   EntityView* getSelectedEntity();
-  void nav(int dx, int dy);
-  void toggleGridIconMode();
 
   void openDetail();
   void closeDetail();
@@ -116,21 +110,9 @@ private:
   int  _h = 0;
   Indexed4bppImage _grid;
 
-  // Battery cache
-  uint32_t _battery_last_ms = 0;
-  int      _battery_level = -1;     // 0..100
-  bool     _battery_charging = false;
-
   // Loading animation (grid mode)
   uint32_t _loading_last_ms = 0;
   uint8_t  _loading_frame = 0;      // 0..7
-
-  // Long-press tracking (5-second hold to clear lists)
-  static constexpr uint32_t LONG_PRESS_MS = 5000;
-  uint32_t _w_press_start_ms = 0;   // 0 = not held
-  uint32_t _i_press_start_ms = 0;   // 0 = not held
-  bool     _w_long_fired = false;
-  bool     _i_long_fired = false;
 
   // Sound mute toggle
   bool _muted = false;
