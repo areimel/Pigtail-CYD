@@ -22,10 +22,16 @@ public:
 
 private:
     std::map<std::string, std::vector<char>> _chainDictionary;
-    std::vector<std::string> _sampleList;
+    // Non-owning pointer to the caller's sample list (e.g. the static Names::Hindu()
+    // vector), instead of copying it, since it is read-only and outlives this object.
+    const std::vector<std::string>* _sampleList = nullptr;
 
     // Bounded "used names" ring buffer (keeps deterministic behavior stable, avoids erase-shifts).
-    static constexpr std::size_t kUsedCap = 256;
+    // Only ever holds at most 1 entry in practice: every call site does Reset(id) (which
+    // clears this list) immediately followed by exactly one NextName() call, and NextName()
+    // returns as soon as it accepts a candidate, adding it before returning. The ring never
+    // reaches capacity within a single NextName() call, so this cap does not affect output.
+    static constexpr std::size_t kUsedCap = 24;
     std::vector<std::string> _usedList;   // size <= kUsedCap (when full, we overwrite)
     std::size_t _usedWrite = 0;           // next overwrite slot when full
     bool _usedFull = false;

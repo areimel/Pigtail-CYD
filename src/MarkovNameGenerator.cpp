@@ -34,7 +34,7 @@ void MarkovNameGenerator::BuildChains()
 {
     _chainDictionary.clear();
 
-    for (const std::string& word : _sampleList)
+    for (const std::string& word : *_sampleList)
     {
         const int L = (int)word.size();
         if (L <= _order) continue;
@@ -59,7 +59,7 @@ MarkovNameGenerator::MarkovNameGenerator(const std::vector<std::string>& sampleN
     _order = order;
     _minLength = minLength;
     _maxLength = maxLength;
-    _sampleList = sampleNames;
+    _sampleList = &sampleNames;
 
     // Reserve used-list capacity once to minimize heap churn.
     _usedList.reserve(kUsedCap);
@@ -118,7 +118,7 @@ char MarkovNameGenerator::GetLetter(const std::string& token)
 
 std::string MarkovNameGenerator::NextName()
 {
-    if (_sampleList.empty())
+    if (!_sampleList || _sampleList->empty())
         return std::string();
 
     // Deterministic bounded loop.
@@ -126,7 +126,7 @@ std::string MarkovNameGenerator::NextName()
 
     for (int attempt = 0; attempt < kMaxTries; ++attempt)
     {
-        const std::string& sample = _sampleList[(size_t)_rngPick.Next((int)_sampleList.size())];
+        const std::string& sample = (*_sampleList)[(size_t)_rngPick.Next((int)_sampleList->size())];
         const int L = (int)sample.size();
         if (L < _order) continue;
 
@@ -190,7 +190,7 @@ std::string MarkovNameGenerator::NextName()
     }
 
     // Deterministic fallback (still depends only on sample list and constraints).
-    std::string s = _sampleList[0];
+    std::string s = (*_sampleList)[0];
     if ((int)s.size() > _maxLength) s.resize((size_t)_maxLength);
     if (!s.empty()) s = ToUpper(s.substr(0, 1)) + ToLower(s.substr(1));
     return s;
