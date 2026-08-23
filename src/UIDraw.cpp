@@ -128,6 +128,21 @@ const char* KindName(EntityKind kind)
     }
 }
 
+DeviceCategory CategoryOf(const EntityView& e)
+{
+    if (e.flock_type != FlockType::Unknown) return DeviceCategory::Flock;
+    if (e.glasses_type != GlassesType::Unknown) return DeviceCategory::SmartGlasses;
+    if (e.tracker_type != TrackerType::Unknown) return DeviceCategory::BleTrackers;
+
+    switch (e.kind)
+    {
+        case EntityKind::WifiAp:     return DeviceCategory::Routers;
+        case EntityKind::WifiClient: return DeviceCategory::WifiDevices;
+        case EntityKind::BleAdv:     return DeviceCategory::BleDevices;
+        default:                     return DeviceCategory::BleDevices;
+    }
+}
+
 void HeroIconAndColor(const EntityView& e, const uint8_t*& icon16, uint8_t& colorIdx)
 {
     if (e.vendor != Vendor::Unknown)

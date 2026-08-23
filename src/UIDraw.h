@@ -17,6 +17,7 @@
 #include "Geometry.h"
 #include "Icon.h"
 #include "Track.h"
+#include "UISettings.h"
 
 namespace UIDraw
 {
@@ -70,6 +71,9 @@ int CollectBadges(const EntityView& e, Badge out[kMaxBadges]);
 Icons::IconSymbol KindSymbol(EntityKind k);
 uint8_t           KindColor(EntityKind k);
 const char*       KindName(EntityKind k);
+
+// Exactly one category per device. Precedence: Flock > Glasses > Tracker > kind.
+DeviceCategory CategoryOf(const EntityView& e);
 
 // Vendor 16x16 icon + vendor colour when vendor known, else the kind symbol + kind colour
 // (same rule as drawDetail lines ~866-877).
