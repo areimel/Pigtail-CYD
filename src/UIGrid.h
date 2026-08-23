@@ -10,6 +10,7 @@
 #include "Geometry.h"
 #include "GridLayout.h"
 #include "Icon.h"
+#include "UISettings.h"
 
 class UIGrid
 {
@@ -24,17 +25,17 @@ public:
   void cycleGridSize();
 
 private:
-  enum class Screen : uint8_t { Grid, Detail };
+  enum class Screen : uint8_t { Grid, Detail, Settings };
 
   // Bottom action bar buttons, left to right.
-  enum class BarButton : int8_t { None = -1, Mode = 0, Size, Watch, Ignore, Mute, Reset, PagePrev, PageNext, Count };
+  enum class BarButton : int8_t { None = -1, Mode = 0, Size, Watch, Ignore, Settings, Reset, PagePrev, PageNext, Count };
 
-  enum class HitKind : uint8_t { None, Bar, Tile, Content };
+  enum class HitKind : uint8_t { None, Bar, Tile, Content, Setting };
 
   struct Hit
   {
     HitKind kind = HitKind::None;
-    int8_t  id   = -1; // BarButton for Bar, grid slot for Tile; unused for Content/None
+    int8_t  id   = -1; // BarButton for Bar, grid slot for Tile, settings row for Setting; unused for Content/None
 
     bool operator==(const Hit& o) const { return kind == o.kind && id == o.id; }
     bool operator!=(const Hit& o) const { return !(*this == o); }
@@ -49,14 +50,14 @@ private:
     uint16_t x = 0, y = 0;          // last known panel-space touch position
 
     Hit    held;                  // hit-test result captured at press time
-    int8_t held_button = -1;      // BarButton currently accumulating a long-press, else -1
+    int8_t held_button = -1;      // long-press-armed hit id within held.kind (Bar or Setting), else -1
     bool   long_fired   = false;  // long-press action already fired for the current press
   };
 
 private:
   // Grid: a runtime-selectable NxM grid of bordered cards (Small/Medium/Large, see
   // GridLayout.h), above a 320x32 bottom action bar, 8 x 40 px buttons (Mode/Size/Watch/
-  // Ignore/Mute/Reset + Prev/Next page).
+  // Ignore/Set/Reset + Prev/Next page).
   GridSize _size = GridSize::Medium;
   const GridLayout& layout() const { return GridLayoutFor(_size); }
   int  cols()  const { return layout().cols; }
@@ -69,7 +70,7 @@ private:
 
   static constexpr int BAR_H      = 32;
   static constexpr int BAR_Y      = board::tft::HEIGHT - BAR_H; // 208
-  static constexpr int BAR_BTN_W  = 40; // Mode / Size / Watch / Ignore / Mute / Reset
+  static constexpr int BAR_BTN_W  = 40; // Mode / Size / Watch / Ignore / Set / Reset
   static constexpr int BAR_PAGE_W = 40; // < / >
 
   static constexpr uint32_t TOUCH_DEBOUNCE_MS  = 30;
@@ -88,6 +89,7 @@ private:
   void drawHeader();
   void drawGrid();
   void drawDetail();
+  void drawSettings();
   void drawActionBar();
   void playSound(int frequency, int duration);
   void playConfirmTones();
@@ -108,6 +110,8 @@ private:
 
   void openDetail();
   void closeDetail();
+  void openSettings();
+  void closeSettings();
 
   int  maxOffset() const; // row-aligned max scroll offset for the current _count
   void page(int dir);     // dir < 0 = prev page, dir > 0 = next page (Grid only)
@@ -117,6 +121,16 @@ private:
   void toggleEntityFlag(EntityFlags flag, bool exclusive);
   void toggleMute();
   void resetAll();
+
+  // Settings screen row actions
+  void onSettingRowTap(int id);
+  void onSettingRowLongPress(int id);
+  void whitelistAllVisible();
+
+  // Snapshot filtering (Settings: type/ignored/RSSI filters)
+  bool passesFilters(const EntityView& e) const;
+  void applyFilters();
+  void forceRefresh() { _snapshot_dirty = true; }
 
   // Persist size/icon-mode/mute to /pt_uisettings.json.
   void saveSettings() const;
@@ -144,6 +158,15 @@ private:
 
   EntityView _items[MAX_TRACKS + MAX_ANCHORS]{};
   int        _count = 0;
+
+  // Settings-driven snapshot filtering / refresh throttle (see update()/applyFilters()).
+  uint8_t       _type_filter_mask = kAllCategoriesMask;
+  bool          _hide_ignored     = false;
+  RefreshRate   _refresh          = RefreshRate::RealTime;
+  RssiThreshold _rssi_cutoff      = RssiThreshold::Off;
+  uint32_t      _last_snapshot_ms = 0;
+  bool          _snapshot_dirty   = true;
+  int           _raw_count        = 0; // unfiltered buildSnapshot() count, for the loading gate
 
   Screen       _screen = Screen::Grid;
   GridIconMode _gridMode = GridIconMode::LargeIconWithMac;

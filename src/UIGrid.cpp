@@ -11,6 +11,7 @@
 #include "UIDraw.h"
 #include "UICard.h"
 #include "UISettings.h"
+#include "UISettingsScreen.h"
 #include "RetroAvatar.h"
 #include "Names.h"
 #include "MarkovNameGenerator.h"
@@ -47,7 +48,7 @@ const char* UIGrid::barButtonLabel(BarButton b) const
       }
     case BarButton::Watch:    return "WATCH";
     case BarButton::Ignore:   return "IGNORE";
-    case BarButton::Mute:     return "MUTE";
+    case BarButton::Settings: return "SET";
     case BarButton::Reset:    return "RESET";
     case BarButton::PagePrev: return "<";
     case BarButton::PageNext: return ">";
@@ -74,6 +75,10 @@ void UIGrid::begin(DeviceTracker* tracker)
   _size = st.size;
   _gridMode = st.icon_mode;
   _muted = st.muted;
+  _type_filter_mask = st.type_filter_mask;
+  _hide_ignored = st.hide_ignored;
+  _refresh = st.refresh;
+  _rssi_cutoff = st.rssi_threshold;
 
   _offset = 0;
   _sel_slot = 0;
@@ -148,7 +153,17 @@ void UIGrid::update()
 {
   if (!_tracker) return;
 
-  _count = _tracker->buildSnapshot(_items, MAX_TRACKS + MAX_ANCHORS);
+  // Refresh-rate throttle: at RealTime (interval==0) rebuild every call, matching prior
+  // behavior exactly. At Sec5/Sec10, only rebuild once the interval elapses, or immediately
+  // if a settings mutation marked the snapshot dirty (see forceRefresh()).
+  const uint32_t now = millis();
+  const uint32_t interval = RefreshRateMs(_refresh);
+  if (_snapshot_dirty || interval == 0 || (now - _last_snapshot_ms) >= interval) {
+    _raw_count = _tracker->buildSnapshot(_items, MAX_TRACKS + MAX_ANCHORS);
+    applyFilters();          // compacts _items in place, sets _count
+    _last_snapshot_ms = now;
+    _snapshot_dirty = false;
+  }
 
   // Keep cursor on the same device as list updates
   syncSelectionToId();
@@ -167,8 +182,9 @@ void UIGrid::update()
   // point of a "locked" detail view. If the locked entity ages out of the snapshot,
   // getDetailEntity() returning nullptr already renders the "Not found / Tap to go back" state.
 
-  if (_screen == Screen::Grid) drawGrid();
-  else                         drawDetail();
+  if (_screen == Screen::Grid)          drawGrid();
+  else if (_screen == Screen::Settings) drawSettings();
+  else                                  drawDetail();
 }
 
 void UIGrid::setSelectionSlot(int slot)
@@ -263,6 +279,31 @@ void UIGrid::pageNext() { page(+1); }
 void UIGrid::pagePrev() { page(-1); }
 
 // ------------------------------------------------------------
+// Snapshot filtering (Settings screen)
+// ------------------------------------------------------------
+
+bool UIGrid::passesFilters(const EntityView& e) const
+{
+  if (_hide_ignored && HasFlag(e.flags, EntityFlags::Ignoring)) return false;
+  if (HasFlag(e.flags, EntityFlags::Watching)) return true;   // watched always visible
+  if (_rssi_cutoff != RssiThreshold::Off && e.rssi < RssiThresholdDbm(_rssi_cutoff)) return false;
+  return (_type_filter_mask & (1u << (int)UIDraw::CategoryOf(e))) != 0;
+}
+
+void UIGrid::applyFilters()
+{
+  // Two-pointer in-place compaction of _items[0.._raw_count) keeping relative order.
+  int kept = 0;
+  for (int i = 0; i < _raw_count; ++i) {
+    if (passesFilters(_items[i])) {
+      if (kept != i) _items[kept] = _items[i];
+      ++kept;
+    }
+  }
+  _count = kept;
+}
+
+// ------------------------------------------------------------
 
 void UIGrid::cycleGridIconMode()
 {
@@ -320,6 +361,18 @@ void UIGrid::closeDetail()
   _screen = Screen::Grid;
 }
 
+void UIGrid::openSettings()
+{
+  _screen = Screen::Settings;
+  _detail_index_valid = false;
+}
+
+void UIGrid::closeSettings()
+{
+  _screen = Screen::Grid;
+  forceRefresh();
+}
+
 // ------------------------------------------------------------
 // Actions
 // ------------------------------------------------------------
@@ -342,6 +395,7 @@ void UIGrid::toggleEntityFlag(EntityFlags flag, bool exclusive)
   _tracker->updateEntity(pe);
   _tracker->writeIgnorelist();
   _tracker->writeWatchlist();
+  forceRefresh();
   playSound(600, 100);
 }
 
@@ -358,6 +412,10 @@ void UIGrid::saveSettings() const
   st.size = _size;
   st.icon_mode = _gridMode;
   st.muted = _muted;
+  st.type_filter_mask = _type_filter_mask;
+  st.hide_ignored = _hide_ignored;
+  st.refresh = _refresh;
+  st.rssi_threshold = _rssi_cutoff;
   SaveUISettings(st);
 }
 
@@ -371,6 +429,67 @@ void UIGrid::resetAll()
 
   _offset = 0;
   setSelectionSlot(0);
+  forceRefresh();
+}
+
+// ------------------------------------------------------------
+// Settings screen row actions
+// ------------------------------------------------------------
+
+void UIGrid::onSettingRowTap(int id)
+{
+  using Row = UISettingsScreen::Row;
+
+  if (id >= 0 && id <= 5) {
+    // CatRouters..CatFlock: bit index in the mask matches the row id directly
+    // (DeviceCategory values 0..5 == UISettingsScreen::Row::CatRouters..CatFlock).
+    _type_filter_mask ^= (uint8_t)(1u << id);
+  } else {
+    switch ((Row)id)
+    {
+      case Row::HideIgnored:
+        _hide_ignored = !_hide_ignored;
+        break;
+
+      case Row::Mute:
+        toggleMute(); // already saves settings + plays its own confirm/beep
+        return;
+
+      case Row::Refresh:
+        _refresh = (RefreshRate)(((int)_refresh + 1) % (int)RefreshRate::Count);
+        break;
+
+      case Row::Rssi:
+        _rssi_cutoff = (RssiThreshold)(((int)_rssi_cutoff + 1) % (int)RssiThreshold::Count);
+        break;
+
+      case Row::WhitelistAll:
+        // Short tap is a no-op; the destructive action requires a 2s hold (like Reset).
+        return;
+
+      default:
+        return;
+    }
+  }
+
+  saveSettings();
+  forceRefresh();
+  playSound(600, 100);
+}
+
+void UIGrid::onSettingRowLongPress(int id)
+{
+  if ((UISettingsScreen::Row)id == UISettingsScreen::Row::WhitelistAll) {
+    whitelistAllVisible();
+  }
+}
+
+void UIGrid::whitelistAllVisible()
+{
+  const int added = _tracker ? _tracker->ignoreVisible(_items, _count) : -1;
+  forceRefresh();
+  if (added < 0) playSound(300, 200);
+  else           playConfirmTones();
 }
 
 // ------------------------------------------------------------
@@ -425,6 +544,9 @@ void UIGrid::onPress(uint32_t now_ms)
     if (b == BarButton::Watch || b == BarButton::Ignore || b == BarButton::Reset) {
       _touch.held_button = _touch.held.id;
     }
+  } else if (_touch.held.kind == HitKind::Setting &&
+             _touch.held.id == (int8_t)UISettingsScreen::Row::WhitelistAll) {
+    _touch.held_button = _touch.held.id;
   }
 }
 
@@ -452,6 +574,9 @@ void UIGrid::onRelease(uint32_t now_ms)
       closeDetail(); // Detail screen only; tapping outside the bar returns to Grid
       playSound(800, 100);
       break;
+    case HitKind::Setting:
+      onSettingRowTap(_touch.held.id);
+      break;
     default:
       break;
   }
@@ -461,20 +586,24 @@ void UIGrid::pollLongPress(uint32_t now_ms)
 {
   if (_touch.held_button < 0 || _touch.long_fired) return;
 
-  // Cancel if the finger drifted off the held button. M6: this is a one-way cancel --
+  // Cancel if the finger drifted off the held target. M6: this is a one-way cancel --
   // clearing held_button here means a drift-off-then-back-on before release does NOT
   // re-arm the long-press timer. onRelease() still sees the release land back on the
   // original _touch.held target, so the gesture is intentionally downgraded to a normal
   // tap rather than either firing the long-press late or being dropped outright.
   const Hit cur = hitTest(_touch.x, _touch.y);
-  if (cur.kind != HitKind::Bar || cur.id != _touch.held_button) {
+  if (cur.kind != _touch.held.kind || cur.id != _touch.held_button) {
     _touch.held_button = -1;
     return;
   }
 
   if ((now_ms - _touch.down_ms) >= LONG_PRESS_MS) {
     _touch.long_fired = true;
-    onBarLongPress((BarButton)_touch.held_button);
+    if (_touch.held.kind == HitKind::Setting) {
+      onSettingRowLongPress(_touch.held_button);
+    } else {
+      onBarLongPress((BarButton)_touch.held_button);
+    }
     _touch.held_button = -1;
   }
 }
@@ -500,8 +629,9 @@ void UIGrid::onBarTap(BarButton b)
       toggleEntityFlag(EntityFlags::Ignoring, true);
       break;
 
-    case BarButton::Mute:
-      toggleMute();
+    case BarButton::Settings:
+      if (_screen == Screen::Settings) closeSettings();
+      else                             openSettings();
       break;
 
     case BarButton::Reset:
@@ -527,12 +657,14 @@ void UIGrid::onBarLongPress(BarButton b)
   {
     case BarButton::Watch:
       if (_tracker) _tracker->clearWatchlist();
+      forceRefresh();
       break;
     case BarButton::Ignore:
       if (_tracker) _tracker->clearIgnorelist();
+      forceRefresh();
       break;
     case BarButton::Reset:
-      resetAll();
+      resetAll(); // forceRefresh() happens inside resetAll()
       break;
     default:
       return;
@@ -571,6 +703,11 @@ UIGrid::Hit UIGrid::hitTest(uint16_t x, uint16_t y) const
     const BarButton b = hitTestBar(x, y);
     if (b != BarButton::None) return Hit{ HitKind::Bar, (int8_t)b };
     return Hit{};
+  }
+
+  if (_screen == Screen::Settings) {
+    const int row = UISettingsScreen::HitRow(x, y);
+    return row >= 0 ? Hit{ HitKind::Setting, (int8_t)row } : Hit{};
   }
 
   if (_screen == Screen::Grid) {
@@ -655,6 +792,11 @@ EntityView* UIGrid::getGridEntity()
 
 EntityView* UIGrid::getSelectedEntity()
 {
+  // Settings screen: no entity is "selected" (WATCH/IGNORE auto-dim; bar long-press
+  // clears still work -- deliberate, see task-D brief).
+  if (_screen == Screen::Settings)
+    return nullptr;
+
   if (_screen == Screen::Detail)
     return getDetailEntity();
 
@@ -740,7 +882,7 @@ void UIGrid::drawGrid()
 void UIGrid::drawLoadingIndicatorIfNeeded(int start_x, int start_y, int gridW)
 {
   if (!_sprInit) return;
-  if (_count >= std::min(LOADING_HIDE_COUNT, slots())) return;
+  if (_raw_count >= std::min(LOADING_HIDE_COUNT, slots())) return;
 
   // Advance animation frame
   const uint32_t ms = millis();
@@ -798,8 +940,8 @@ void UIGrid::drawActionBar()
 
     switch (b)
     {
-      case BarButton::Mute:
-        if (_muted) { bg = C_LAVENDER; fg = C_YELLOW; }
+      case BarButton::Settings:
+        if (_screen == Screen::Settings) { bg = C_LAVENDER; fg = C_YELLOW; }
         break;
 
       case BarButton::Watch:
@@ -845,8 +987,12 @@ void UIGrid::drawActionBar()
     _spr->setTextDatum(lgfx::textdatum_t::top_left);
 
     // Long-press progress outline: grows left->right, red (Watch/Ignore/Reset only).
+    // Critical guard: held_button is now shared with Setting-row long-press arming (e.g.
+    // WhitelistAll), so this must also require the held hit to actually be a Bar hit --
+    // otherwise an armed Setting row id could alias a BarButton with the same numeric id
+    // and draw a phantom progress strip on the wrong control.
     if ((b == BarButton::Watch || b == BarButton::Ignore || b == BarButton::Reset) &&
-        _touch.down && _touch.held_button == (int8_t)b)
+        _touch.down && _touch.held.kind == HitKind::Bar && _touch.held_button == (int8_t)b)
     {
       const float p = longPressProgress(_now_ms);
       const int   w = (int)(r.w * p);
@@ -998,6 +1144,34 @@ void UIGrid::drawDetail()
     UIDraw::Icon1bpp(*_spr, _w - 16 - 4, offY, badges[i].icon16, 16, 16, badges[i].color, true, 1);
     offY -= 18;
   }
+
+  drawActionBar();
+
+  pushFrame();
+}
+
+void UIGrid::drawSettings()
+{
+  createSprite();
+  if (!_sprInit) return;
+
+  _spr->fillScreen(C_BLACK);
+  drawHeader();
+
+  const UISettingsScreen::State st{
+    _type_filter_mask, _hide_ignored, _muted, _refresh, _rssi_cutoff
+  };
+
+  const int pressed_row = (_touch.down && _touch.held.kind == HitKind::Setting)
+                             ? _touch.held.id
+                             : -1;
+
+  const float lp = (_touch.held.kind == HitKind::Setting &&
+                     _touch.held_button == (int8_t)UISettingsScreen::Row::WhitelistAll)
+                      ? longPressProgress(_now_ms)
+                      : 0.f;
+
+  UISettingsScreen::Draw(*_spr, st, pressed_row, lp);
 
   drawActionBar();
 
