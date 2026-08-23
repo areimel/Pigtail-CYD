@@ -149,9 +149,9 @@ Tap the **SET** button on the action bar to open the Settings screen — a third
 
 - **Device type filter:** Six checkboxes to show/hide Routers/APs, Wi-Fi devices, BLE devices, BLE trackers, Smart glasses, and Flock surveillance hardware. Hidden categories are removed from the grid entirely.
 - **Hide ignored devices:** Toggle to completely remove ignored devices from the grid (default off, preserving the classic dim-and-sink behavior).
-- **Refresh rate:** Cycler controlling visual update frequency (RT / 5s / 10s). Affects only the grid snapshot refresh rate; touch response and internal Wi-Fi/BLE sensing are unaffected.
+- **Refresh rate:** Cycler controlling visual update frequency (RT / 5s / 10s). Slows only the *visual* data refresh (snapshot/sort) so the grid stops reshuffling under your finger; touch response and internal Wi-Fi/BLE sensing are unchanged. Any user action (watch/ignore/reset/settings change) refreshes immediately.
 - **RSSI limit:** Cycler to hide weak signals (OFF / NEAR −65 dBm / MID −80 dBm / FAR −90 dBm). Devices weaker than the cutoff are hidden.
-- **Whitelist nearby (hold 2 s):** Action row that bulk-adds every currently visible (post-filter) device to the ignore list, useful for whitelisting your own/friends' devices. Skips devices already in the watch list. Long-press with the usual 2 s red progress affordance; confirm tones on success, low error tone if the ignore table is full.
+- **Whitelist nearby (hold 2 s):** Action row that bulk-adds every currently visible (post-filter) device to the ignore list, useful for whitelisting your own/friends' devices. Skips devices already in the watch list. Long-press with the usual 2 s red progress affordance; confirm tones on success, low error tone if the 256-entry ignore table fills.
 - **Sound toggle:** Checkbox to mute/unmute the device's audio feedback.
 
 **Note:** Watched devices always bypass all filters and remain visible regardless of settings.
@@ -220,7 +220,7 @@ Watchlisted devices are **persisted to flash memory**, so your selections surviv
 
 To **clear the entire watchlist**, hold the **WATCH** button on the action bar for 2 seconds. A descending two-tone sound confirms the action. Similarly, hold the **IGNORE** button for 2 seconds to **clear the entire ignorelist**.
 
-**UI settings persistence:** Grid size, icon mode (RetroAvatar / vendor icon), and mute state persist across reboots in `/pt_uisettings.json` on SPIFFS, so your layout and preferences are restored when the device restarts.
+**UI settings persistence:** Grid size, icon mode (RetroAvatar / vendor icon), mute state, device type filter, hide-ignored flag, refresh rate, and RSSI threshold persist across reboots in `/pt_uisettings.json` on SPIFFS, so your layout and preferences are restored when the device restarts.
 
 ## How it works (high level)
 
