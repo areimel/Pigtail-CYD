@@ -4,10 +4,8 @@
 #include "BleFlock.h"
 #include "Track.h"
 
-#include <WiFi.h>
 #include <ArduinoJson.h>
 #include <FS.h>
-#include <SD.h>
 #include <SPIFFS.h>
 #include "esp_wifi.h"
 
@@ -31,9 +29,6 @@ static constexpr int TRACK_IDLE_SEC_WIFI = 15 * 60;
 static constexpr int TRACK_IDLE_SEC_BLE  = 20 * 60;
 static constexpr int ANCHOR_IDLE_SEC     = 10 * 60;
 
-static constexpr int MAX_TRACKS  = 256;
-static constexpr int MAX_ANCHORS = 128;
-
 static constexpr int RSSI_NEAR_DBM = -65;
 static constexpr int RSSI_MID_DBM  = -80;
 
@@ -51,7 +46,6 @@ static constexpr uint8_t WIFI_CH_MAX = 11;
 static constexpr int     HOP_MS      = 250;
 
 static constexpr const char* PATH_WATCHLIST_JSON = "/pt_watchlist.json";
-static constexpr const char* PATH_WATCHLIST_KML = "/pt_watchlist.kml";
 
 static constexpr const char* PATH_IGNORELIST_JSON = "/pt_ignorelist.json";
 
@@ -158,13 +152,6 @@ static uint32_t g_move_segments = 0;
 // crowd estimator
 static uint32_t g_current_window = 0;
 static uint32_t g_window_unique_hits = 0;
-
-// GPS segmentation (optional)
-static bool   g_gps_valid = false;
-static double g_gps_lat = 0, g_gps_lon = 0;
-static bool   g_gps_anchor_valid = false;
-static double g_gps_anchor_lat = 0, g_gps_anchor_lon = 0;
-static uint32_t g_last_gps_seg_s = 0;
 
 // concurrency guard
 static portMUX_TYPE g_lock = portMUX_INITIALIZER_UNLOCKED;
@@ -469,44 +456,8 @@ static float fp_similarity(const EnvFingerprint& a, const EnvFingerprint& b) {
   return clamp01(j + (bonus / (float)uni));
 }
 
-static double deg2rad(double d) { return d * 0.017453292519943295; }
-static double haversine_m(double lat1, double lon1, double lat2, double lon2) {
-  const double R = 6371000.0;
-  const double dLat = deg2rad(lat2 - lat1);
-  const double dLon = deg2rad(lon2 - lon1);
-  const double a =
-    sin(dLat/2)*sin(dLat/2) +
-    cos(deg2rad(lat1))*cos(deg2rad(lat2)) *
-    sin(dLon/2)*sin(dLon/2);
-  return 2 * R * atan2(sqrt(a), sqrt(1.0 - a));
-}
-
 static void maybe_advance_segment(uint32_t ts_s) {
-  // Prefer GPS-based segmentation if available and updating
-  if (g_gps_valid) {
-    if (!g_gps_anchor_valid) {
-      g_gps_anchor_valid = true;
-      g_gps_anchor_lat = g_gps_lat;
-      g_gps_anchor_lon = g_gps_lon;
-      g_last_gps_seg_s = ts_s;
-      return;
-    }
-
-    // Advance segment if moved ~50m from anchor, no more often than every 10s
-    if (ts_s - g_last_gps_seg_s >= 10) {
-      double d = haversine_m(g_gps_anchor_lat, g_gps_anchor_lon, g_gps_lat, g_gps_lon);
-      if (d >= 50.0) {
-        g_segment_id++;
-        g_move_segments++;
-        g_gps_anchor_lat = g_gps_lat;
-        g_gps_anchor_lon = g_gps_lon;
-        g_last_gps_seg_s = ts_s;
-      }
-    }
-    return;
-  }
-
-  // Fallback: AP fingerprint segmentation
+  // AP fingerprint segmentation
   if (g_last_env_tick_s == 0) {
     g_last_env_tick_s = ts_s;
     g_last_fp = build_fingerprint(ts_s);
@@ -552,20 +503,6 @@ static void expire_tables(uint32_t ts_s) {
   portEXIT_CRITICAL(&g_lock);
 }
 
-static inline float geo_weight_from_rssi(int rssi_dbm) {
-  // map RSSI (-95..-35) => weight (1..10)
-  return 1.0f + 9.0f * clamp01(((float)rssi_dbm + 95.0f) / 60.0f);
-}
-
-static inline void stamp_last_geo(EntityFlags& flags, uint32_t& last_geo_s, double& last_lat, double& last_lon,
-                                  uint32_t ts_s, double gps_lat, double gps_lon)
-{
-  flags |= EntityFlags::HasGeo;
-  last_geo_s = ts_s;
-  last_lat = gps_lat;
-  last_lon = gps_lon;
-}
-
 static void process_observation(const Observation& obs) {
   uint32_t window = obs.ts_s / (uint32_t)WINDOW_SEC;
   if (g_current_window != window) {
@@ -576,34 +513,17 @@ static void process_observation(const Observation& obs) {
 
   portENTER_CRITICAL(&g_lock);
 
-  // Copy GPS state atomically under lock
-  const bool gps_valid = g_gps_valid;
-  const double gps_lat = g_gps_lat;
-  const double gps_lon = g_gps_lon;
-
     switch (obs.kind) {
     case ObsKind::WifiProbeReq: {
       Track* t = find_or_alloc_track(TrackKind::WifiClient, obs.addr, obs.ts_s);
       if (!t) break;
       update_track_from_obs(*t, obs.rssi_dbm, obs.ts_s);
-
-      // NEW: stamp last-seen GPS into the Track
-      if (gps_valid) {
-        stamp_last_geo(t->flags, t->last_geo_s, t->last_lat, t->last_lon,
-                       obs.ts_s, gps_lat, gps_lon);
-      }
     } break;
 
     case ObsKind::BleAdv: {
       Track* t = find_or_alloc_track(TrackKind::BleAdv, obs.addr, obs.ts_s);
       if (!t) break;
       update_track_from_obs(*t, obs.rssi_dbm, obs.ts_s);
-
-      // NEW: stamp last-seen GPS into the Track
-      if (gps_valid) {
-        stamp_last_geo(t->flags, t->last_geo_s, t->last_lat, t->last_lon,
-                       obs.ts_s, gps_lat, gps_lon);
-      }
 
       // NEW: apply tracker results without clobbering known values with Unknown
       if (obs.tracker_type != TrackerType::Unknown) {
@@ -659,74 +579,10 @@ static void process_observation(const Observation& obs) {
         a->ssid_len = ncopy;
         if (ncopy) memcpy(a->ssid, obs.ssid, ncopy);
       }
-
-      if (gps_valid) {
-        const bool hadGeo = HasFlag(a->flags, EntityFlags::HasGeo);
-
-        stamp_last_geo(a->flags, a->last_geo_s, a->last_lat, a->last_lon,
-                      obs.ts_s, gps_lat, gps_lon);
-
-        // best pass
-        if (!hadGeo || obs.rssi_dbm > a->best_rssi) {
-          a->best_rssi = obs.rssi_dbm;
-          a->best_lat  = gps_lat;
-          a->best_lon  = gps_lon;
-        }
-
-        // weighted avg
-        float w = geo_weight_from_rssi(obs.rssi_dbm);
-        a->w_sum += (double)w;
-        a->w_lat += (double)w * gps_lat;
-        a->w_lon += (double)w * gps_lon;
-      }
     } break;
   }
 
   portEXIT_CRITICAL(&g_lock);
-}
-
-
-static void wifi_event(WiFiEvent_t event, WiFiEventInfo_t info) {
-  if (event != ARDUINO_EVENT_WIFI_SCAN_DONE) return;
-
-  // Some cores provide info.wifi_scan_done.number, but not all. Safe: call scanComplete().
-  int n = WiFi.scanComplete();
-  Serial.printf("[wifi] scan done, n=%d\n", n);
-
-  if (n > 0) {
-    for (int i = 0; i < n; i++) {
-      Serial.printf("  %2d RSSI=%d CH=%d BSSID=%s SSID=%s%s\n",
-        i,
-        WiFi.RSSI(i),
-        WiFi.channel(i),
-        WiFi.BSSIDstr(i).c_str(),
-        WiFi.SSID(i).c_str(),
-        (WiFi.SSID(i).length() == 0) ? " (hidden)" : ""
-      );
-      
-      Observation obs{};
-      obs.kind = ObsKind::WifiApBeacon;
-      obs.ts_s = now_s();
-      obs.rssi_dbm = (int8_t)WiFi.RSSI(i);
-      String ssid = WiFi.SSID(i);
-      const uint8_t* bssid = WiFi.BSSID(i);
-      memcpy(obs.addr, bssid, 6);
-      size_t ncopy = std::min<size_t>(ssid.length(), sizeof(obs.ssid));
-      obs.ssid_len = (uint8_t)ncopy;
-      if (ncopy) memcpy(obs.ssid, ssid.c_str(), ncopy);
-      xQueueSend(g_obs_q, &obs, 0);
-    }
-  } else if (n == 0) {
-    Serial.println("  (no APs found)");
-  } else {
-    // n < 0 means scan still running or error (-1 running, -2 failed)
-    Serial.printf("  scanComplete returned %d\n", n);
-  }
-
-  WiFi.scanDelete(); // free memory
-
-  // Kick off next async scan
-  WiFi.scanNetworks(true /*async*/, true /*show_hidden*/);
 }
 
 // ----------------------------- Wi-Fi promisc parsing -----------------------------
@@ -875,11 +731,6 @@ void DeviceTracker::initWifiSniffer() {
   esp_wifi_set_mode(WIFI_MODE_STA);
   esp_wifi_start();
 
-  // 3. Register Event and Start Scan
-  // Added here so the system is ready to listen for scan results
-  //WiFi.onEvent(wifi_event); 
-  //WiFi.scanNetworks(true /*async*/, true /*show_hidden*/);
-
   // 4. Configure Sniffer Settings
   //esp_wifi_set_ps(WIFI_PS_NONE); // Can't do this with BLE active
   wifi_promiscuous_filter_t filter = { .filter_mask = WIFI_PROMIS_FILTER_MASK_MGMT };
@@ -980,9 +831,6 @@ bool DeviceTracker::begin() {
   readIgnorelist();
   readWatchlist();
 
-  //dumpWatchlistFile();
-  //outputLists();
-
   start_tasks();
 
   // expose segment stats
@@ -992,21 +840,15 @@ bool DeviceTracker::begin() {
   return true;
 }
 
-void DeviceTracker::setGpsFix(bool valid, double lat, double lon) {
-  portENTER_CRITICAL(&g_lock);
-  g_gps_valid = valid;
-  if (valid) {
-    g_gps_lat = lat;
-    g_gps_lon = lon;
-  } else {
-    g_gps_anchor_valid = false;
-  }
-  portEXIT_CRITICAL(&g_lock);
-}
-
-int DeviceTracker::buildSnapshot(EntityView* out, int maxOut, float stationary_ratio) {
+int DeviceTracker::buildSnapshot(EntityView* out, int maxOut) {
   int n = 0;
   uint32_t ts = now_s();
+
+  // Stationary-ratio heuristic (moved in from main.cpp): if the environment
+  // segmentation hasn't advanced recently, the user is likely stationary.
+  const uint32_t last_env = g_last_env_tick_s;
+  const uint32_t dt = (last_env > 0) ? (ts - last_env) : 0;
+  const float stationary_ratio = dt >= 120 ? 1.0f : (float)dt / 120.0f;
 
   portENTER_CRITICAL(&g_lock);
 
@@ -1037,13 +879,13 @@ int DeviceTracker::buildSnapshot(EntityView* out, int maxOut, float stationary_r
     e.glasses_confidence = t.glasses_confidence;
     e.flock_type = t.flock_type;
     e.flock_confidence = t.flock_confidence;
-    if (HasFlag(t.flags, EntityFlags::HasGeo)) {
-      e.lat = t.last_lat;
-      e.lon = t.last_lon;
-    }
 
     out[n++] = e;
   }
+
+  portEXIT_CRITICAL(&g_lock);
+
+  portENTER_CRITICAL(&g_lock);
 
   // anchors (APs): showable, but not “suspicious” by default
   for (int i = 0; i < MAX_ANCHORS && n < maxOut; i++) {
@@ -1070,16 +912,6 @@ int DeviceTracker::buildSnapshot(EntityView* out, int maxOut, float stationary_r
     e.tracker_confidence = 0;
 
     e.flags = a.flags;
-    if (HasFlag(a.flags, EntityFlags::HasGeo)) {
-      // Prefer weighted average if it has enough samples, else best-pass
-      if (a.w_sum >= 3.0) {
-        e.lat = a.w_lat / a.w_sum;
-        e.lon = a.w_lon / a.w_sum;
-      } else {
-        e.lat = a.best_lat;
-        e.lon = a.best_lon;
-      }
-    }
 
     out[n++] = e;
   }
@@ -1221,10 +1053,6 @@ void DeviceTracker::reset()
   g_current_window = 0;
   g_window_unique_hits = 0;
 
-  // 5) Reset GPS segmentation anchor (keep current GPS fix validity as-is)
-  g_gps_anchor_valid = false;
-  g_last_gps_seg_s = 0;
-
   portEXIT_CRITICAL(&g_lock);
 
   // Expose reset stats
@@ -1331,14 +1159,6 @@ bool DeviceTracker::readWatchlist()
         if (n) memcpy(a->ssid, ss, n);
       }
 
-      if (it["lat"].is<double>() && it["lon"].is<double>()) {
-        a->best_lat  = (double)it["lat"];
-        a->best_lon  = (double)it["lon"];
-        a->best_rssi = -127;
-        a->w_sum = 0.0; a->w_lat = 0.0; a->w_lon = 0.0;
-        a->flags |= EntityFlags::HasGeo;
-      }
-
       applied++;
     }
     else {
@@ -1364,13 +1184,6 @@ bool DeviceTracker::readWatchlist()
             nt.last_seen_s  = ts;
             nt.ema_rssi     = -95.0f;
             t = &nt;
-
-            if (it["lat"].is<double>() && it["lon"].is<double>()) {
-              t->last_lat = (double)it["lat"];
-              t->last_lon = (double)it["lon"];
-              t->last_geo_s = ts;
-              t->flags |= EntityFlags::HasGeo;
-            }
             break;
           }
         }
@@ -1447,47 +1260,6 @@ bool DeviceTracker::readWatchlist()
   return applied > 0;
 }
 
-void DeviceTracker::dumpWatchlistFile() {
-  fs::FS& fs = SPIFFS;
-  File f = fs.open(PATH_WATCHLIST_JSON, FILE_READ);
-  if (!f) { Serial.println("[watchlist] dump: open failed"); return; }
-  Serial.println("[watchlist] dump begin");
-  while (f.available()) Serial.write(f.read());
-  Serial.println("\n[watchlist] dump end");
-  f.close();
-}
-
-void DeviceTracker::outputLists()
-{
-  portENTER_CRITICAL(&g_lock);
-
-  for (int i=0;i<MAX_TRACKS;i++) {
-    if (g_tracks[i].in_use && HasFlag(g_tracks[i].flags, EntityFlags::Watching)) {
-      macToString(g_tracks[i].addr, mac_temp_str);
-      Serial.printf("[watch] Track kind=%d idx=%u mac=%s flags=0x%X tt=%s gm=%s ss=%s gt=%s ft=%s\n",
-        (int)g_tracks[i].kind,
-        g_tracks[i].index,
-        mac_temp_str,
-        (unsigned)g_tracks[i].flags,
-        BleTracker::TrackerTypeName(g_tracks[i].tracker_type),
-        BleTracker::GoogleMfrName(g_tracks[i].tracker_google_mfr),
-        BleTracker::SamsungSubtypeName(g_tracks[i].tracker_samsung_subtype),
-        BleGlasses::GlassesTypeName(g_tracks[i].glasses_type),
-        BleFlock::FlockTypeName(g_tracks[i].flock_type));
-    }
-  }
-
-  for (int i=0;i<MAX_ANCHORS;i++) {
-    if (g_anchors[i].in_use && HasFlag(g_anchors[i].flags, EntityFlags::Watching)) {
-      macToString(g_anchors[i].addr, mac_temp_str);
-      Serial.printf("[watch] Anchor idx=%u mac=%s ssid_len=%u flags=0x%X\n",
-        g_anchors[i].index, mac_temp_str, g_anchors[i].ssid_len, (unsigned)g_anchors[i].flags);
-    }
-  }
-
-  portEXIT_CRITICAL(&g_lock);
-}
-
 bool DeviceTracker::writeWatchlist()
 {
   fs::FS& fs = SPIFFS;
@@ -1526,8 +1298,6 @@ bool DeviceTracker::writeWatchlist()
     bool in_use = false;
     bool watching = false;
     uint8_t ssid_len = 0;
-    bool hasGeo = false;
-    double lat = 0.0, lon = 0.0;
 
     portENTER_CRITICAL(&g_lock);
     if (g_anchors[i].in_use) {
@@ -1538,17 +1308,6 @@ bool DeviceTracker::writeWatchlist()
 
         ssid_len = std::min<uint8_t>(g_anchors[i].ssid_len, (uint8_t)sizeof(ssid_temp));
         if (ssid_len) memcpy(ssid_temp, g_anchors[i].ssid, ssid_len);
-
-        hasGeo = HasFlag(g_anchors[i].flags, EntityFlags::HasGeo);
-        if (hasGeo) {
-          if (g_anchors[i].w_sum >= 3.0) {
-            lat = g_anchors[i].w_lat / g_anchors[i].w_sum;
-            lon = g_anchors[i].w_lon / g_anchors[i].w_sum;
-          } else {
-            lat = g_anchors[i].best_lat;
-            lon = g_anchors[i].best_lon;
-          }
-        }
       }
     }
     portEXIT_CRITICAL(&g_lock);
@@ -1570,11 +1329,6 @@ bool DeviceTracker::writeWatchlist()
       f.print("\"");
     }
 
-    if (hasGeo) {
-      f.print(",\"lat\":"); f.print(lat, 8);
-      f.print(",\"lon\":"); f.print(lon, 8);
-    }
-
     f.print("}");
   }
 
@@ -1583,8 +1337,6 @@ bool DeviceTracker::writeWatchlist()
     bool in_use = false;
     bool watching = false;
     TrackKind tk{};
-    bool hasGeo = false;
-    double lat = 0.0, lon = 0.0;
 
     TrackerType tt = TrackerType::Unknown;
     GoogleFmnManufacturer gm = GoogleFmnManufacturer::Unknown;
@@ -1602,12 +1354,6 @@ bool DeviceTracker::writeWatchlist()
       if (watching) {
         tk = g_tracks[i].kind;
         memcpy(mac_temp, g_tracks[i].addr, 6);
-
-        hasGeo = HasFlag(g_tracks[i].flags, EntityFlags::HasGeo);
-        if (hasGeo) {
-          lat = g_tracks[i].last_lat;
-          lon = g_tracks[i].last_lon;
-        }
 
         tt = g_tracks[i].tracker_type;
         gm = g_tracks[i].tracker_google_mfr;
@@ -1635,11 +1381,6 @@ bool DeviceTracker::writeWatchlist()
     f.print("\",\"mac\":\"");
     f.print(mac_temp_str);
     f.print("\"");
-
-    if (hasGeo) {
-      f.print(",\"lat\":"); f.print(lat, 8);
-      f.print(",\"lon\":"); f.print(lon, 8);
-    }
 
     // ---- tracker fields ----
     if (tt != TrackerType::Unknown) {
@@ -1691,255 +1432,6 @@ bool DeviceTracker::writeWatchlist()
   f.close();
 
   Serial.printf("[watchlist] wrote %s\n", PATH_WATCHLIST_JSON);
-  return true;
-}
-
-static void printXmlEscaped(Print& p, const char* s) {
-  if (!s) return;
-  for (; *s; ++s) {
-    switch (*s) {
-      case '&':  p.print("&amp;");  break;
-      case '<':  p.print("&lt;");   break;
-      case '>':  p.print("&gt;");   break;
-      case '"':  p.print("&quot;"); break;
-      case '\'': p.print("&apos;"); break;
-      default:   p.print(*s);       break;
-    }
-  }
-}
-
-bool DeviceTracker::writeWatchlistKml()
-{
-  if (!_sdAvailable) {
-    Serial.println("[kml] SD card not available");
-    return false;
-  }
-
-  fs::FS* fs = static_cast<fs::FS*>(&SD);
-
-  // Overwrite existing file directly
-  File f = fs->open(PATH_WATCHLIST_KML, FILE_WRITE);
-  if (!f) {
-    Serial.printf("[kml] open failed: %s\n", PATH_WATCHLIST_KML);
-    SD.end();
-    return false;
-  }
-
-  // Header
-  f.print("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
-  f.print("<kml xmlns=\"http://www.opengis.net/kml/2.2\">\n");
-  f.print("  <Document>\n");
-  f.print("    <name>PT Watchlist</name>\n");
-
-  bool wroteAny = false;
-
-  // ---------------- Anchors (WiFi APs) ----------------
-  for (int i = 0; i < MAX_ANCHORS; ++i) {
-    bool in_use = false, watching = false, hasGeo = false;
-    uint8_t ssid_len = 0;
-    double lat = 0.0, lon = 0.0;
-
-    // Snapshot under lock
-    portENTER_CRITICAL(&g_lock);
-    if (g_anchors[i].in_use) {
-      in_use   = true;
-      watching = HasFlag(g_anchors[i].flags, EntityFlags::Watching);
-      hasGeo   = HasFlag(g_anchors[i].flags, EntityFlags::HasGeo);
-
-      if (watching && hasGeo) {
-        memcpy(mac_temp, g_anchors[i].addr, 6);
-
-        ssid_len = std::min<uint8_t>(g_anchors[i].ssid_len, (uint8_t)sizeof(ssid_temp));
-        if (ssid_len) memcpy(ssid_temp, g_anchors[i].ssid, ssid_len);
-
-        // Prefer your "display" location
-        if (g_anchors[i].w_sum >= 3.0) {
-          lat = g_anchors[i].w_lat / g_anchors[i].w_sum;
-          lon = g_anchors[i].w_lon / g_anchors[i].w_sum;
-        } else {
-          lat = g_anchors[i].best_lat;
-          lon = g_anchors[i].best_lon;
-        }
-      }
-    }
-    portEXIT_CRITICAL(&g_lock);
-
-    if (!in_use || !watching || !hasGeo) continue;
-
-    if (!macToString(mac_temp, mac_temp_str)) continue;
-
-    char ssidStr[33]{0};
-    if (ssid_len > 0) {
-      size_t n = std::min<size_t>(ssid_len, 32);
-      memcpy(ssidStr, ssid_temp, n);
-      ssidStr[n] = 0;
-    }
-
-    f.print("    <Placemark>\n");
-    f.print("      <name>");
-    if (ssid_len > 0) {
-      printXmlEscaped(f, ssidStr);
-      f.print(" (");
-      f.print(mac_temp_str);
-      f.print(")");
-    } else {
-      f.print(mac_temp_str);
-    }
-    f.print("</name>\n");
-
-    f.print("      <description>");
-    f.print("Kind: WifiAp&#10;MAC: ");
-    f.print(mac_temp_str);
-    if (ssid_len > 0) {
-      f.print("&#10;SSID: ");
-      printXmlEscaped(f, ssidStr);
-    }
-    f.print("</description>\n");
-
-    f.print("      <Point>\n");
-    f.print("        <coordinates>");
-    // KML coordinates are lon,lat,alt
-    f.print(lon, 8);
-    f.print(",");
-    f.print(lat, 8);
-    f.print(",0</coordinates>\n");
-    f.print("      </Point>\n");
-    f.print("    </Placemark>\n");
-
-    wroteAny = true;
-  }
-
-  // ---------------- Tracks (WiFi clients / BLE) ----------------
-  for (int i = 0; i < MAX_TRACKS; ++i) {
-    bool in_use = false, watching = false, hasGeo = false;
-    TrackKind tk{};
-    double lat = 0.0, lon = 0.0;
-    TrackerType tt = TrackerType::Unknown;
-    GoogleFmnManufacturer gm = GoogleFmnManufacturer::Unknown;
-    SamsungTrackerSubtype ss = SamsungTrackerSubtype::Unknown;
-    uint8_t tc = 0;
-    GlassesType gt = GlassesType::Unknown;
-    uint8_t gc = 0;
-    FlockType ft = FlockType::Unknown;
-    uint8_t fc = 0;
-
-    portENTER_CRITICAL(&g_lock);
-    if (g_tracks[i].in_use) {
-      in_use   = true;
-      watching = HasFlag(g_tracks[i].flags, EntityFlags::Watching);
-      hasGeo   = HasFlag(g_tracks[i].flags, EntityFlags::HasGeo);
-
-      if (watching && hasGeo) {
-        tk = g_tracks[i].kind;
-        memcpy(mac_temp, g_tracks[i].addr, 6);
-        lat = g_tracks[i].last_lat;
-        lon = g_tracks[i].last_lon;
-
-        tt = g_tracks[i].tracker_type;
-        gm = g_tracks[i].tracker_google_mfr;
-        ss = g_tracks[i].tracker_samsung_subtype;
-        tc = g_tracks[i].tracker_confidence;
-        gt = g_tracks[i].glasses_type;
-        gc = g_tracks[i].glasses_confidence;
-        ft = g_tracks[i].flock_type;
-        fc = g_tracks[i].flock_confidence;
-      }
-    }
-    portEXIT_CRITICAL(&g_lock);
-
-    if (!in_use || !watching || !hasGeo) continue;
-
-    if (!macToString(mac_temp, mac_temp_str)) continue;
-
-    const char* kindStr = (tk == TrackKind::BleAdv) ? "BleAdv" : "WifiClient";
-
-    f.print("    <Placemark>\n");
-    f.print("      <name>");
-
-    // Prefer flock_type (most notable), then glasses_type, then tracker_type
-    if (ft != FlockType::Unknown) {
-      f.print("Flock ");
-      f.print(BleFlock::FlockTypeName(ft));
-      f.print(" ");
-    } else if (gt != GlassesType::Unknown) {
-      f.print(BleGlasses::GlassesTypeName(gt));
-      f.print(" ");
-    } else if (tt != TrackerType::Unknown) {
-      f.print(BleTracker::TrackerTypeName(tt));
-      f.print(" ");
-    } else {
-      f.print(kindStr);
-      f.print(" ");
-    }
-
-    f.print(mac_temp_str);
-    f.print("</name>\n");
-
-    f.print("      <description>");
-    f.print("Kind: ");
-    f.print(kindStr);
-    f.print("&#10;MAC: ");
-    f.print(mac_temp_str);
-
-    if (tt != TrackerType::Unknown) {
-      f.print("&#10;TrackerType: ");
-      f.print(BleTracker::TrackerTypeName(tt));
-    }
-    if (gm != GoogleFmnManufacturer::Unknown) {
-      f.print("&#10;GoogleFMN: ");
-      f.print(BleTracker::GoogleMfrName(gm));
-    }
-    if (ss != SamsungTrackerSubtype::Unknown) {
-      f.print("&#10;SamsungSubtype: ");
-      f.print(BleTracker::SamsungSubtypeName(ss));
-    }
-    if (tc != 0) {
-      f.print("&#10;TrackerConfidence: ");
-      f.print((unsigned)tc);
-    }
-    if (gt != GlassesType::Unknown) {
-      f.print("&#10;GlassesType: ");
-      f.print(BleGlasses::GlassesTypeName(gt));
-    }
-    if (gc != 0) {
-      f.print("&#10;GlassesConfidence: ");
-      f.print((unsigned)gc);
-    }
-    if (ft != FlockType::Unknown) {
-      f.print("&#10;FlockType: ");
-      f.print(BleFlock::FlockTypeName(ft));
-    }
-    if (fc != 0) {
-      f.print("&#10;FlockConfidence: ");
-      f.print((unsigned)fc);
-    }
-
-    f.print("</description>\n");
-
-    f.print("      <Point>\n");
-    f.print("        <coordinates>");
-    f.print(lon, 8);
-    f.print(",");
-    f.print(lat, 8);
-    f.print(",0</coordinates>\n");
-    f.print("      </Point>\n");
-    f.print("    </Placemark>\n");
-
-    wroteAny = true;
-  }
-
-  // Footer
-  f.print("  </Document>\n");
-  f.print("</kml>\n");
-
-  // Ensure bytes hit the card before close (close typically flushes, but this is explicit)
-  f.flush();
-  f.close();
-
-  Serial.printf("[kml] wrote %s (%s)\n", PATH_WATCHLIST_KML, wroteAny ? "with placemarks" : "no geo items");
-
-  SD.end();
-
   return true;
 }
 
