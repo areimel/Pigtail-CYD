@@ -717,38 +717,89 @@ static void wifi_hop_task(void*) {
   }
 }
 
+// Logs esp_err_t results loudly on failure so a broken Wi-Fi init is never silent
+// (previously esp_wifi_init() could exhaust heap allocating RX buffers, log an IDF-level
+// error, and the code would carry on as if nothing happened -- the sniffer was then
+// silently dead for the rest of the session).
+static inline bool CheckEspErr(const char* what, esp_err_t err) {
+  if (err != ESP_OK) {
+    Serial.printf("[wifi-init] %s FAILED: %s (0x%x)\n", what, esp_err_to_name(err), (unsigned)err);
+    return false;
+  }
+  Serial.printf("[wifi-init] %s ok\n", what);
+  return true;
+}
+
 void DeviceTracker::initWifiSniffer() {
-  esp_netif_init();
-  esp_event_loop_create_default();
-  esp_netif_create_default_wifi_sta();
+  // Promiscuous RX-only capture needs no TCP/IP stack: no lwIP, no netif, no DHCP/IP
+  // assignment ever happens on this device. Dropping esp_netif_init() and
+  // esp_netif_create_default_wifi_sta() removes the lwIP tcpip task (its stack + internal
+  // pools) from the heap entirely. esp_event_loop_create_default() is kept: esp_wifi_init()
+  // registers WIFI_EVENT handlers against the default event loop and needs it to exist.
+  // NOTE: if a future hardware run shows esp_wifi_start() failing without a netif
+  // (step 1's logging will make this loud), revert this and restore both calls above
+  // esp_wifi_init().
+  CheckEspErr("esp_event_loop_create_default", esp_event_loop_create_default());
   wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
-  //cfg.static_rx_buf_num = 5;
-  //cfg.dynamic_rx_buf_num = 0;
-  //cfg.dynamic_tx_buf_num = 8;
-  esp_wifi_init(&cfg);
+  // Promiscuous RX-only sniffer: no association, no TX traffic, no AMPDU/AMSDU
+  // aggregation needed. Trim buffer counts to cut static/heap Wi-Fi driver RAM.
+  // round2 step6: tried lower still (static 3, dynamic 6). esp_wifi.h documents an
+  // explicit minimum only for mgmt_sbuf_num ("minimum value is 6"); static_rx_buf_num/
+  // dynamic_rx_buf_num carry no documented minimum in the installed esp_wifi.h, and this
+  // machine has no local ESP-IDF Kconfig source to check the Kconfig-declared range either
+  // (Arduino-ESP32 ships only the prebuilt driver + generated sdkconfig headers). These are
+  // plain struct-field assignments, not Kconfig-validated at compile time, so this will
+  // build regardless; whether the (closed-source) driver accepts or clamps/rejects it can
+  // only be confirmed at runtime. Step 1's CheckEspErr("esp_wifi_init", ...) will log
+  // loudly if esp_wifi_init() fails -- revert to static=4/dynamic=8 if the next hardware
+  // flash shows that failure.
+  cfg.static_rx_buf_num = 3;
+  cfg.dynamic_rx_buf_num = 6;
+  cfg.tx_buf_type = 1;
+  cfg.dynamic_tx_buf_num = 8;
+  cfg.static_tx_buf_num = 0;
+  cfg.ampdu_rx_enable = 0;
+  cfg.ampdu_tx_enable = 0;
+  cfg.amsdu_tx_enable = 0;
+  cfg.nvs_enable = 0;
+  cfg.rx_ba_win = 0;
+  const bool wifi_init_ok = CheckEspErr("esp_wifi_init", esp_wifi_init(&cfg));
 
   // 2. Start Wi-Fi (Required before scanning or promiscuous mode)
-  esp_wifi_set_mode(WIFI_MODE_STA);
-  esp_wifi_start();
+  CheckEspErr("esp_wifi_set_mode", esp_wifi_set_mode(WIFI_MODE_STA));
+  const bool wifi_start_ok = CheckEspErr("esp_wifi_start", esp_wifi_start());
 
   // 4. Configure Sniffer Settings
   //esp_wifi_set_ps(WIFI_PS_NONE); // Can't do this with BLE active
   wifi_promiscuous_filter_t filter = { .filter_mask = WIFI_PROMIS_FILTER_MASK_MGMT };
-  esp_wifi_set_promiscuous_filter(&filter);
-  esp_wifi_set_promiscuous_rx_cb(&wifi_promisc_cb);
+  CheckEspErr("esp_wifi_set_promiscuous_filter", esp_wifi_set_promiscuous_filter(&filter));
+  CheckEspErr("esp_wifi_set_promiscuous_rx_cb", esp_wifi_set_promiscuous_rx_cb(&wifi_promisc_cb));
 
   // 5. Enable Promiscuous Mode
   // If the scan is async, promiscuous mode may interfere with the scan's ability 
   // to hop channels automatically. It is often safer to enable this AFTER 
   // the scan completes in your event handler.
-  esp_wifi_set_promiscuous(true);
-  esp_wifi_set_channel(1, WIFI_SECOND_CHAN_NONE);
+  CheckEspErr("esp_wifi_set_promiscuous", esp_wifi_set_promiscuous(true));
+  CheckEspErr("esp_wifi_set_channel", esp_wifi_set_channel(1, WIFI_SECOND_CHAN_NONE));
+
+  if (!wifi_init_ok || !wifi_start_ok) {
+    Serial.println("[wifi-init] *** Wi-Fi sniffer did NOT initialize cleanly -- promiscuous capture is likely dead ***");
+  }
 
   Serial.println("Wi-Fi scan started and sniffer initialized");
 }
 
 void DeviceTracker::initBleScan() {
-  NimBLEDevice::init("");
+  // Shrink the NimBLE controller's advertisement duplicate-filter cache from its
+  // default of 100 entries to 20 (min allowed is 10); this sizes
+  // bt_cfg.normal_adv_size / ble_ll_rsp_dup_list_count / ble_ll_adv_dup_list_count
+  // and the VHCI dup-cache, saving controller RAM. Independent of
+  // _bleScan->setDuplicateFilter(false) below, which is a separate host-side
+  // app-level filter we intentionally leave off. Must be called before init().
+  NimBLEDevice::setScanDuplicateCacheSize(20);
+  if (!NimBLEDevice::init("")) {
+    Serial.println("[ble-init] NimBLEDevice::init FAILED");
+  }
   NimBLEDevice::setPower(ESP_PWR_LVL_P9);
 
   _bleScan = NimBLEDevice::getScan();
@@ -758,7 +809,9 @@ void DeviceTracker::initBleScan() {
   _bleScan->setWindow(15);
   _bleScan->setMaxResults(0);
   _bleScan->setDuplicateFilter(false);
-  _bleScan->start(0, false, false);
+  if (!_bleScan->start(0, false, false)) {
+    Serial.println("[ble-init] NimBLEScan::start FAILED -- BLE scanning is likely dead");
+  }
 
   Serial.println("BLE sniffer started");
 }
@@ -800,17 +853,21 @@ static void init_obs_queue() {
 }
 
 static StaticTask_t g_proc_tcb;
-static StackType_t  g_proc_stack[8192 / sizeof(StackType_t)];
+static StackType_t  g_proc_stack[3072 / sizeof(StackType_t)]; // hiwater ~760 B used (round2 telemetry): 8192->3072, keeps >=2 KB margin
 
 static StaticTask_t g_hop_tcb;
-static StackType_t  g_hop_stack[4096 / sizeof(StackType_t)];
+static StackType_t  g_hop_stack[2048 / sizeof(StackType_t)];  // hiwater ~684 B used (round2 telemetry): 4096->2048, keeps >=1.3 KB margin
+
+// Handles for stack high-water-mark telemetry (see DeviceTracker::taskStackHighWater).
+static TaskHandle_t g_proc_task_handle = nullptr;
+static TaskHandle_t g_hop_task_handle  = nullptr;
 
 static void start_tasks() {
-  xTaskCreateStaticPinnedToCore(processing_task, "dt_proc",
+  g_proc_task_handle = xTaskCreateStaticPinnedToCore(processing_task, "dt_proc",
       (uint32_t)(sizeof(g_proc_stack)/sizeof(g_proc_stack[0])),
       nullptr, 10, g_proc_stack, &g_proc_tcb, 0);
 
-  xTaskCreateStaticPinnedToCore(wifi_hop_task, "dt_hop",
+  g_hop_task_handle = xTaskCreateStaticPinnedToCore(wifi_hop_task, "dt_hop",
       (uint32_t)(sizeof(g_hop_stack)/sizeof(g_hop_stack[0])),
       nullptr, 6, g_hop_stack, &g_hop_tcb, 0);
 }
@@ -837,6 +894,16 @@ bool DeviceTracker::begin() {
   _segment_id = g_segment_id;
   _move_segments = g_move_segments;
   _last_env_tick_s = g_last_env_tick_s;
+  return true;
+}
+
+// Telemetry accessor: current stack high-water mark (in bytes remaining unused, i.e.
+// the FreeRTOS "worst case free" figure) for the two statically-created DeviceTracker
+// tasks. Returns false (leaving proc/hop untouched) if a task hasn't been created yet.
+bool DeviceTracker::taskStackHighWater(size_t& proc, size_t& hop) {
+  if (!g_proc_task_handle || !g_hop_task_handle) return false;
+  proc = (size_t)uxTaskGetStackHighWaterMark(g_proc_task_handle) * sizeof(StackType_t);
+  hop  = (size_t)uxTaskGetStackHighWaterMark(g_hop_task_handle)  * sizeof(StackType_t);
   return true;
 }
 
