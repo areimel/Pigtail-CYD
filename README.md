@@ -27,7 +27,7 @@ It then:
 - Estimates proximity trends using signal strength (**RSSI**)
 - Detects **BLE trackers** (AirTag, SmartTag, Tile, etc.), **smart glasses** (Meta Ray-Ban, Snap Spectacles, EssilorLuxottica), and **Flock Safety surveillance infrastructure** (cameras, Raven gear)
 - Assigns a score (0-100) based on how long and how consistently a device appears, plus some environment/crowd heuristics
-- Presents everything in a compact UI designed for a **240x135** display
+- Presents everything in a touch-driven UI on a **320×240** display as a **9×6 grid** (54 tiles) with vendor icons and retro avatars
 
 ---
 
@@ -59,45 +59,40 @@ Use this responsibly and comply with local laws and venue policies. This project
 
 ---
 
-## Controls (M5Cardputer keyboard)
+## Controls (Touch)
 
-Default navigation (as implemented in the current UIGrid input handling):
+Interaction is entirely touch-driven on a resistive XPT2046 screen:
 
-- **`,`** : left
-- **`/`** : right
-- **`;`** : up
-- **`.`** : down
-- **Enter** : open detail / confirm
-- **Del / Esc** : go home / back
-- **Esc** : reset (grid mode)
-- **Space** : cycle grid icon mode
-- **`w`**: add to watchlist (eye icon)
-- **`w`** (hold 5s): clear entire watchlist (confirmation tone)
-- **`i`**: add to ignorelist (warning icon)
-- **`i`** (hold 5s): clear entire ignorelist (confirmation tone)
-- **`k`**: dump watchlist to `pt_watchlist.kml` file on root of sd card
-- **`s`**: toggle sound on/off (a confirmation beep plays when unmuting)
+| Action | Gesture |
+|---|---|
+| Select / open detail | Tap a tile in the grid |
+| Close detail | Tap the content area (outside the action bar) |
+| Watch device | Tap **WATCH** button in action bar (device shows red eye icon) |
+| Ignore device | Tap **IGNORE** button in action bar (device shows warning icon) |
+| Toggle sound | Tap **MUTE** button in action bar |
+| Scroll grid up/down | Tap **`<`** or **`>`** buttons to page by rows |
+| Cycle grid icon mode | Tap **MODE** button (toggles large icon / RetroAvatar / compact modes) |
+| Trigger device reset | Hold **RESET** button for 2 seconds (visual progress outline; release before 2 s = no-op) |
+| Clear watchlist | Hold **WATCH** button for 2 seconds (confirmation tone; dual-tone beep plays) |
+| Clear ignorelist | Hold **IGNORE** button for 2 seconds (confirmation tone; dual-tone beep plays) |
 
-Navigation behavior:
-- No wrap-around at the edges (left at start does nothing; right at end does nothing).
-- Top/bottom bounds do not wrap to opposite edges.
-- Scrolling occurs by rows when moving off the visible grid.
+**Bottom action bar:** 32 px fixed bar at the bottom with labeled buttons for the actions above.
+**Grid:** 9 columns × 6 rows of 32 px tiles (288×192 px), displayed as vendor icon + color/avatar depending
+on grid mode. Tap any tile to open detail view for that device.
+**Selection lock:** the UI remembers your selection across list reshuffles, so your cursor doesn't jump
+when new devices appear or the list is re-sorted.
 
 ---
 
 ## UI overview
 
 ### Grid view (main view)
-The main screen is a **7x4 grid** (28 slots) designed to fit exactly on a 240x135 display. Each visible slot represents one tracked entity (Wi-Fi client, BLE device, or AP).
+The main screen is a **9×6 grid** (54 slots) on a 320×240 display, with a 32 px bottom action bar. Each visible slot represents one tracked entity (Wi-Fi client, BLE device, or AP). The grid is scrollable by rows using the `<` and `>` buttons in the action bar.
 
-The header shows:
-- App name + version
-- Current entity count (`n=...`)
-
-**Key design goal:** the grid does *not* draw text over icons. Icons are rendered cleanly so you can compare devices quickly.
+**Key design goal:** the grid does *not* draw text over icons. Icons are rendered cleanly so you can compare devices quickly at a glance.
 
 #### Grid icon modes
-Press **Space** to cycle grid icon rendering modes (exact modes may vary by build, but typically include):
+Tap the **MODE** button on the action bar to cycle grid icon rendering modes (exact modes may vary by build, but typically include):
 
 - **Large icon mode** (entity type emphasized)
 - **RetroAvatar mode** (unique avatar emphasized)
@@ -129,9 +124,7 @@ Selecting an entity opens a detail screen with:
   - MAC address
   - RSSI
   - Score
-  - Optional GPS/geo fields (if available in your build)
-
-On the right side, the detail screen can show a large retro avatar for the selected entity, reinforcing recognition even when the MAC changes or is hard to remember.
+- A large retro avatar for the selected entity on the right, reinforcing recognition even when the MAC changes or is hard to remember.
 
 ---
 
@@ -178,7 +171,7 @@ Signals it will check, in priority order:
 - **Device name** containing `"raven"` or `"flock"`
 - **OUI prefix `B4:1E:52`** as a fallback when no payload hint matches
 
-Detection results are persisted alongside tracker / glasses data in the watchlist and survive reboots. In KML exports, Flock detections take precedence over Glasses / Tracker labels in the placemark name (and a `FlockType` field appears in the description).
+Detection results are persisted alongside tracker / glasses data in the watchlist and survive reboots.
 
 Credits for the underlying research:
 - **[colonelpanichacks/flock-you](https://github.com/colonelpanichacks/flock-you)** — main BLE/Wi-Fi Flock detector ecosystem
@@ -191,19 +184,11 @@ Credits for the underlying research:
 
 ![](images/watchlist_00.png)
 
-Pigtail includes a **watchlist** feature to help you keep specific devices pinned and easy to monitor across scans and restarts. While viewing a device (in either the grid or detail view), press **`w`** to toggle the device’s `Watching` flag. When enabled, the UI displays a **red eye** icon on that device’s tile (and in the detail view) to make it immediately obvious that the device is being tracked.
+Pigtail includes a **watchlist** feature to help you keep specific devices pinned and easy to monitor across scans and restarts. While viewing a device (in either the grid or detail view), tap the **WATCH** button to toggle the device’s `Watching` flag. When enabled, the UI displays a **red eye** icon on that device’s tile (and in the detail view) to make it immediately obvious that the device is being tracked.
 
 Watchlisted devices are **persisted to flash memory**, so your selections survive reboots and power cycles without needing to re-tag devices each time. In addition, watchlisted entries are automatically **sorted to the front of the list**, ensuring the devices you care about remain visible even as new BLE/Wi-Fi targets appear and the list grows.
 
-To **clear the entire watchlist**, hold **`w`** for 5 seconds. A descending two-tone sound confirms the action. Similarly, hold **`i`** for 5 seconds to **clear the entire ignorelist**.
-
-## KML Export
-
-![](images/watchlist_01.png)
-
-Press **`k`** at any time to export the current watchlist to a KML file written to the **root of the SD card** as **`pt_watchlist.kml`**. This file can be imported into **Google Maps** (for example, via **Google My Maps**) to visualize watchlisted devices that include location data, making it easier to review sightings and map where tracked devices have been observed.
-
----
+To **clear the entire watchlist**, hold the **WATCH** button on the action bar for 2 seconds. A descending two-tone sound confirms the action. Similarly, hold the **IGNORE** button for 2 seconds to **clear the entire ignorelist**.
 
 ## How it works (high level)
 
@@ -235,8 +220,30 @@ Vendor detection is driven by MAC OUI prefixes generated by **`generate_mac_file
 ## Hardware
 
 Designed for:
-- **M5Stack Cardputer (ESP32-S3)**  
-- **240x135** display
+- **ESP32-2432S028R** (Cheap Yellow Display / CYD)
+  - **Microcontroller:** ESP32-WROOM (original, no PSRAM)
+  - **Display:** 320×240 ST7789 or ILI9341 SPI TFT (HSPI: GPIO 14/13/12)
+  - **Touch:** XPT2046 resistive touchscreen (separate VSPI: CLK 25 / MOSI 32 / MISO 39 / CS 33 / IRQ 36)
+  - **Serial:** CH340/CP2102 USB-UART bridge (no native USB)
+  - **GPIO26:** Optional audio output (LEDC PWM tone)
+  - **Partitions:** 4 MB flash (nvs + otadata + app ~2.5 MB + SPIFFS ~1.4 MB)
+
+---
+
+## Flashing
+
+Pigtail-CYD requires **PlatformIO**:
+
+```bash
+pio run -e cyd -t upload        # Build and flash via USB
+pio device monitor -b 115200     # Open serial monitor
+```
+
+**Prerequisites:**
+- **CH340 driver** installed (most CYD boards use this USB-UART bridge; search "CH340 driver" for your OS if `pio device list` doesn't show `/dev/ttyUSB*` or `/dev/COM*`).
+- Bootloader is at offset **0x1000** for the 4 MB partition table; `pio run -t upload` handles this automatically.
+  For manual flashing of merged binaries: `esptool --chip esp32 write_flash 0x1000 <binary.bin>`.
+- If upload stalls, hold **BOOT** (or BOOT0) on the board while powering on / during upload.
 
 ---
 
