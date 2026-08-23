@@ -23,6 +23,10 @@ public:
   uint32_t moveSegments() const { return _move_segments; }
   uint32_t lastEnvTickS() const { return _last_env_tick_s; }
 
+  // Telemetry: stack high-water mark (bytes) for the internal dt_proc/dt_hop tasks.
+  // Returns false if the tasks haven't been created yet (i.e. before begin()).
+  static bool taskStackHighWater(size_t& proc, size_t& hop);
+
   void reset();
   bool readWatchlist();
   bool writeWatchlist();

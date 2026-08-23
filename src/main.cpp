@@ -27,7 +27,10 @@ static constexpr bool LOGO_HIGH_NIBBLE_FIRST = true; // even-x pixel uses high n
 
 // Prefer explicit caps queries. MALLOC_CAP_DEFAULT is "whatever malloc() uses"
 // and can span multiple regions; it is useful but not the whole story.
-static inline void PrintHeapTelemetry(const char* tag = nullptr)
+// When trk is non-null, also appends DeviceTracker's internal task stack
+// high-water marks (dt_proc/dt_hop) so the periodic log line can be used to
+// decide whether g_proc_stack/g_hop_stack in DeviceTracker.cpp can shrink.
+static inline void PrintHeapTelemetry(const char* tag = nullptr, DeviceTracker* trk = nullptr)
 {
     // 8-bit addressable heap (most general allocations land here)
     const size_t free_8   = heap_caps_get_free_size(MALLOC_CAP_8BIT);
@@ -77,16 +80,25 @@ static inline void PrintHeapTelemetry(const char* tag = nullptr)
                   (unsigned)free_8,    (unsigned)large_8,    (unsigned)min_8,
                   (unsigned)free_psram,(unsigned)large_psram,(unsigned)min_psram,
                   (unsigned)stack_bytes);
+
+    if (trk) {
+        size_t proc_hiwater = 0, hop_hiwater = 0;
+        if (DeviceTracker::taskStackHighWater(proc_hiwater, hop_hiwater)) {
+            Serial.printf("[%s] dt_proc stack_hiwater=%u bytes | dt_hop stack_hiwater=%u bytes\n",
+                          (tag && *tag) ? tag : "heap",
+                          (unsigned)proc_hiwater, (unsigned)hop_hiwater);
+        }
+    }
 }
 
 // Call this from loop() to throttle printing.
-static inline void PrintHeapTelemetryEvery(uint32_t intervalMs, const char* tag = nullptr)
+static inline void PrintHeapTelemetryEvery(uint32_t intervalMs, const char* tag = nullptr, DeviceTracker* trk = nullptr)
 {
     static uint32_t last = 0;
     const uint32_t now = millis();
     if ((uint32_t)(now - last) >= intervalMs) {
         last = now;
-        PrintHeapTelemetry(tag);
+        PrintHeapTelemetry(tag, trk);
     }
 }
 
@@ -225,7 +237,7 @@ void loop() {
     g_ui.update();
   }
 
-  PrintHeapTelemetryEvery(10000, "main");
+  PrintHeapTelemetryEvery(10000, "main", &g_tracker);
 
   delay(1);
 }

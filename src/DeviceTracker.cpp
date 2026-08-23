@@ -814,12 +814,16 @@ static StackType_t  g_proc_stack[8192 / sizeof(StackType_t)];
 static StaticTask_t g_hop_tcb;
 static StackType_t  g_hop_stack[4096 / sizeof(StackType_t)];
 
+// Handles for stack high-water-mark telemetry (see DeviceTracker::taskStackHighWater).
+static TaskHandle_t g_proc_task_handle = nullptr;
+static TaskHandle_t g_hop_task_handle  = nullptr;
+
 static void start_tasks() {
-  xTaskCreateStaticPinnedToCore(processing_task, "dt_proc",
+  g_proc_task_handle = xTaskCreateStaticPinnedToCore(processing_task, "dt_proc",
       (uint32_t)(sizeof(g_proc_stack)/sizeof(g_proc_stack[0])),
       nullptr, 10, g_proc_stack, &g_proc_tcb, 0);
 
-  xTaskCreateStaticPinnedToCore(wifi_hop_task, "dt_hop",
+  g_hop_task_handle = xTaskCreateStaticPinnedToCore(wifi_hop_task, "dt_hop",
       (uint32_t)(sizeof(g_hop_stack)/sizeof(g_hop_stack[0])),
       nullptr, 6, g_hop_stack, &g_hop_tcb, 0);
 }
@@ -846,6 +850,16 @@ bool DeviceTracker::begin() {
   _segment_id = g_segment_id;
   _move_segments = g_move_segments;
   _last_env_tick_s = g_last_env_tick_s;
+  return true;
+}
+
+// Telemetry accessor: current stack high-water mark (in bytes remaining unused, i.e.
+// the FreeRTOS "worst case free" figure) for the two statically-created DeviceTracker
+// tasks. Returns false (leaving proc/hop untouched) if a task hasn't been created yet.
+bool DeviceTracker::taskStackHighWater(size_t& proc, size_t& hop) {
+  if (!g_proc_task_handle || !g_hop_task_handle) return false;
+  proc = (size_t)uxTaskGetStackHighWaterMark(g_proc_task_handle) * sizeof(StackType_t);
+  hop  = (size_t)uxTaskGetStackHighWaterMark(g_hop_task_handle)  * sizeof(StackType_t);
   return true;
 }
 
