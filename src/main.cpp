@@ -1,28 +1,25 @@
-#include <M5Cardputer.h>
-#include <SD.h>
+#include <Arduino.h>
 #include <SPIFFS.h>
 
-#include "nvs_flash.h"
+#include "BoardConfig.h"
+#include "Display.h"
+#include "Audio.h"
 #include "DeviceTracker.h"
-#include "GNSSModule.h"
 #include "UIGrid.h"
 #include "Logo.h"
 #include "Colors.h"
 
-#define VERSION "1.0.11"
+#define VERSION "2.0.0-cyd"
 
 static DeviceTracker g_tracker;
 static UIGrid g_ui(VERSION);
 
-static constexpr int SD_CS   = 12;
-static constexpr int SD_MOSI = 14;
-static constexpr int SD_MISO = 39;
-static constexpr int SD_SCK  = 40;
-
-static const uint32_t UI_FRAME_MS = 33;
+static const uint32_t UI_FRAME_MS = 66; // ~15 Hz; a full 320x240 sprite push can't sustain 30 Hz over SPI.
 
 // Total time the splash should be visible (includes init work you do after drawing it)
-static constexpr uint32_t SPLASH_MS = 5000;
+static constexpr uint32_t SPLASH_MS = 3000;
+
+static constexpr uint8_t BACKLIGHT = 200;
 
 // If your nibble order is wrong (colors look "scrambled"), flip this.
 // Common conventions vary; this makes it easy to correct.
@@ -93,43 +90,20 @@ static inline void PrintHeapTelemetryEvery(uint32_t intervalMs, const char* tag 
     }
 }
 
-bool initStorage() {
-  if (!SPIFFS.begin(true)) {
-    Serial.println("[fs] SPIFFS mount failed");
-  }
-
-  SPI.begin(SD_SCK, SD_MISO, SD_MOSI, SD_CS);
-
-  if (!SD.begin(GPIO_NUM_12, SPI, 25000000, "/sd", 1)) {
-    Serial.println("[kml] SD card init failed");
-    return false;
-  }
-
-  return true;
-}
-
-static void toneMs(int f, int ms)
+// RGB LED is common-anode / active-low: park it off (HIGH) so it doesn't glow.
+// SD CS is parked HIGH (deselected) too — no SD card is attached this session
+// (SD bring-up is Phase 5), but leaving CS floating/low can upset the bus.
+static void initBoardGpio()
 {
-  M5Cardputer.Speaker.tone(f, ms);
-  delay(ms + 8);
-}
+    pinMode(board::led::R, OUTPUT);
+    pinMode(board::led::G, OUTPUT);
+    pinMode(board::led::B, OUTPUT);
+    digitalWrite(board::led::R, HIGH);
+    digitalWrite(board::led::G, HIGH);
+    digitalWrite(board::led::B, HIGH);
 
-static inline void playStartupSound()
-{
-  // quick upward sweep
-  for (int f = 220; f <= 880; f += 40) {
-    M5Cardputer.Speaker.tone(f, 8);
-    delay(9);
-  }
-  delay(25);
-
-  // fast arpeggio to mimic a richer sound
-  toneMs(988,  45);   // B5
-  toneMs(1319, 45);   // E6
-  toneMs(1568, 70);   // G6
-
-  // tiny “confirmation” ping
-  toneMs(1760, 35);   // A6
+    pinMode(board::sd::CS, OUTPUT);
+    digitalWrite(board::sd::CS, HIGH);
 }
 
 static inline uint8_t logoPixelIndex32x32(int x, int y)
@@ -150,9 +124,8 @@ static inline uint8_t logoPixelIndex32x32(int x, int y)
 
 static void drawSplashScreen()
 {
-    auto& d = M5Cardputer.Display;
-    const int W = d.width();   // 240
-    const int H = d.height();  // 135
+    const int W = lcd.width();   // 320 (rotation 1)
+    const int H = lcd.height();  // 240
 
     // Logo: 32x32 -> 4x => 128x128
     constexpr int logoSrcW = 32;
@@ -161,126 +134,90 @@ static void drawSplashScreen()
     constexpr int logoW    = logoSrcW * scale; // 128
     constexpr int logoH    = logoSrcH * scale; // 128
 
-    const int x0 = (W - logoW) / 2;  // (240-128)/2 = 56
-    const int y0 = 0;               // minimize footer overlap
+    const int x0 = (W - logoW) / 2;      // (320-128)/2 = 96
+    const int y0 = (H - logoH) / 2 - 8;  // (240-128)/2 - 8 = 48
 
-    d.startWrite();
-    d.fillScreen(Colors::Pico8Colors[C_BLACK].raw);
+    lcd.startWrite();
+    lcd.fillScreen(Colors::Pico8Colors[C_BLACK].raw);
 
     // Draw logo as scaled blocks (fast enough at boot, and simplest).
     for (int y = 0; y < logoSrcH; ++y) {
         for (int x = 0; x < logoSrcW; ++x) {
             const uint8_t pi = logoPixelIndex32x32(x, y);
             const lgfx::rgb565_t c = Colors::C64Colors[pi]; // your palette is RGB565 values
-            d.fillRect(x0 + x * scale, y0 + y * scale, scale, scale, c);
+            lcd.fillRect(x0 + x * scale, y0 + y * scale, scale, scale, c);
         }
     }
 
-    // Footer text (draw over bottom area; unavoidable with 128px logo on 135px display)
-    d.setTextSize(1);
-    d.setTextColor(Colors::Pico8Colors[C_WHITE].raw, Colors::Pico8Colors[C_BLACK].raw);
+    // Footer text
+    lcd.setTextSize(1);
+    lcd.setTextColor(Colors::Pico8Colors[C_WHITE].raw, Colors::Pico8Colors[C_BLACK].raw);
 
     const char* right = "benbaker76";
 
-    // M5GFX text height at size 1 is typically 8px; place at bottom line
     const int footerY = H - 10; // gives a bit of breathing room
 
     // Left: version
-    d.setCursor(0, footerY);
-    d.print(VERSION);
+    lcd.setCursor(0, footerY);
+    lcd.print(VERSION);
 
     // Right: author (right-justified)
-    const int rightW = d.textWidth(right);
-    d.setCursor(W - rightW, footerY);
-    d.print(right);
+    const int rightW = lcd.textWidth(right);
+    lcd.setCursor(W - rightW, footerY);
+    lcd.print(right);
 
-    d.endWrite();
+    lcd.endWrite();
 }
 
 void setup() {
   Serial.begin(115200);
   delay(100);
 
-  // Init M5Cardputer hardware
-  auto cfg = M5.config();
-  M5.begin(cfg);
-  M5Cardputer.begin(cfg, true);
-  M5Cardputer.Keyboard.begin();
+  initBoardGpio();
 
-  // Configure G0 button (GPIO0) as input with pullup
-  pinMode(0, INPUT_PULLUP);
-
-  // Disable LoRa GPIO5 to avoid conflicts
-  pinMode(5, INPUT_PULLUP);
+  lcd.init();
+  lcd.setRotation(1);
+  lcd.setColorDepth(16);
+  lcd.setBrightness(BACKLIGHT);
 
   const uint32_t t0 = millis();
 
   // Draw splash immediately
   drawSplashScreen();
 
-  playStartupSound();
+  audio::playStartupSound();
 
-  bool sdAvailable = initStorage();
+  if (!SPIFFS.begin(true)) {
+    Serial.println("[fs] SPIFFS mount failed");
+  }
 
-  g_tracker.setSdAvailable(sdAvailable);
+  // UI sprite must be allocated before Wi-Fi/BLE init grabs the rest of the heap.
+  g_ui.begin(&g_tracker);
+  PrintHeapTelemetry("post-ui");
 
-  // Start GNSS with M5Cardputer CAP LoRa868 GPS configuration
-  // Based on the demo, GPS uses:
-  // - GPIO15 (RX) - ESP32 receives from GPS TX
-  // - GPIO13 (TX) - ESP32 transmits to GPS RX
-  // Demo uses 115200 baud rate for GPS communication
-  
-  // Configure GPS for M5Cardputer CAP LoRa868 module
-  gnss_begin(115200, 15, 13);  // Baud=115200, RX=GPIO15, TX=GPIO13
-  Serial.println("GNSS started on GPIO15(RX)/GPIO13(TX) at 115200 baud");
-  Serial.println("Using CAP LoRa868 GPS configuration");
-  Serial.println("GPS: Waiting for satellites (30-60s with clear sky view)");
-
-  // Tracker
   if (!g_tracker.begin()) {
     Serial.println("DeviceTracker.begin failed");
   }
+  PrintHeapTelemetry("post-tracker");
 
   const uint32_t elapsed = millis() - t0;
   if (elapsed < SPLASH_MS) {
       delay(SPLASH_MS - elapsed);
   }
-
-  // UI
-  g_ui.begin(&g_tracker);
-
-  Serial.printf("[heap] free=%u min=%u\n",
-              (unsigned)esp_get_free_heap_size(),
-              (unsigned)esp_get_minimum_free_heap_size());
-
-  //PrintHeapTelemetryEvery(2000, "main");
 }
 
 void loop() {
-  M5Cardputer.update();
+  const uint32_t now_ms = millis();
 
-  auto s = gnssModule.snapshot();
-  g_tracker.setGpsFix(s.valid, s.lat, s.lon);
+  g_ui.handleTouch(now_ms);
 
-  if (M5Cardputer.Keyboard.isChange() && M5Cardputer.Keyboard.isPressed())
-    g_ui.handleKeyboard(M5Cardputer.Keyboard);
-
-  g_ui.pollLongPress(M5Cardputer.Keyboard);
-
-  // Stationary ratio heuristic:
-  // If the environment segmentation hasn't advanced recently, user is likely stationary.
-  const uint32_t ts = (uint32_t)(esp_timer_get_time() / 1000000ULL);
-  const uint32_t last_env = g_tracker.lastEnvTickS();
-  const uint32_t dt = (last_env > 0) ? (ts - last_env) : 0;
-  float stationary_ratio = dt >= 120 ? 1.0f : (float)dt / 120.0f;
-
-  // UI refresh ~30.3 Hz
   static uint32_t last_ms = 0;
-  const uint32_t ms = millis();
-  if (ms - last_ms >= UI_FRAME_MS) {
-    last_ms = ms;
-    g_ui.update(stationary_ratio);
+  if (now_ms - last_ms >= UI_FRAME_MS) {
+    last_ms = now_ms;
+    g_ui.update();
   }
+
+  PrintHeapTelemetryEvery(10000, "main");
 
   delay(1);
 }
