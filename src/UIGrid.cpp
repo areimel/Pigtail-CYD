@@ -366,7 +366,7 @@ void UIGrid::toggleEntityFlag(EntityFlags flag, bool exclusive)
 void UIGrid::toggleMute()
 {
   _muted = !_muted;
-  if (!_muted) playSound(600, 100); // confirmation beep when unmuting
+  playSound(600, 100); // plays only when unmuting; playSound() itself no-ops while muted
 }
 
 void UIGrid::resetAll()
@@ -411,18 +411,10 @@ void UIGrid::handleTouch(uint32_t now_ms)
     }
   }
 
-  if (_touch.down) {
-    if (raw) {
-      _touch.x = (uint16_t)tx;
-      _touch.y = (uint16_t)ty;
-    }
+  if (_touch.down && raw) {
+    _touch.x = (uint16_t)tx;
+    _touch.y = (uint16_t)ty;
     pollLongPress(now_ms);
-  }
-
-  // Fire the deferred second tone of a long-press confirm chirp (avoids a blocking delay()).
-  if (_confirm_tone2_pending && (int32_t)(now_ms - _confirm_tone2_due_ms) >= 0) {
-    _confirm_tone2_pending = false;
-    playSound(800, 200);
   }
 }
 
@@ -462,9 +454,11 @@ void UIGrid::onRelease(uint32_t now_ms)
       break;
     case HitKind::Tile:
       openDetail(); // selection already moved to this tile in onPress()
+      playSound(1000, 100);
       break;
     case HitKind::Content:
       closeDetail(); // Detail screen only; tapping outside the bar returns to Grid
+      playSound(800, 100);
       break;
     default:
       break;
@@ -620,11 +614,11 @@ void UIGrid::playSound(int frequency, int duration)
 
 void UIGrid::playConfirmTones()
 {
-  // Dual-tone confirm chirp: 1200Hz then 800Hz, 200ms each. The second tone is
-  // deferred (handleTouch() fires it once due) rather than using a blocking delay().
+  // Dual-tone confirm chirp: 1200Hz then 800Hz, 200ms each. Arduino-ESP32's tone()
+  // is queue-based (toneTask drains sequentially, blocking in delay(duration) per
+  // note on its own task) so these two calls chain correctly without truncating.
   playSound(1200, 200);
-  _confirm_tone2_pending = true;
-  _confirm_tone2_due_ms = _now_ms + 150;
+  playSound(800, 200);
 }
 
 void UIGrid::lockDetailToSelection()
@@ -812,11 +806,12 @@ void UIGrid::drawActionBar()
         break;
     }
 
-    if (disabled) { bg = C_DARK_GREY; fg = C_DARK_GREY; }
+    if (disabled) { fg = C_DARK_GREY; } // keep the normal bg so a dim label stays legible
 
-    // Held (pressed) visual feedback overrides the background.
+    // Held (pressed) visual feedback overrides both colors for contrast.
     if (_touch.down && _touch.held.kind == HitKind::Bar && _touch.held.id == (int8_t)b) {
       bg = C_LIGHT_GREY;
+      fg = C_BLACK;
     }
 
     // 1px gutter between buttons.
@@ -1151,27 +1146,6 @@ static void expand1bpp_to_4bpp_16x16(uint8_t* out4bpp, const uint8_t* in1bpp, ui
   }
 }
 
-static void expand1bpp_to_4bpp_8x8(uint8_t* out4bpp, const uint8_t* in1bpp, uint8_t onIndex)
-{
-  // 8x8 @4bpp = 32 bytes (2 pixels/byte)
-  // in1bpp: 8 rows, 1 byte per row, MSB-first
-  for (int y = 0; y < 8; ++y)
-  {
-    const uint8_t row = in1bpp[y];
-    for (int x = 0; x < 8; ++x)
-    {
-      const int bit = 7 - x;
-      const bool on = (row >> bit) & 1;
-      const uint8_t idx = on ? (onIndex & 0x0F) : 0;
-
-      const int p = y * 8 + x;
-      uint8_t& b = out4bpp[p >> 1];
-      if (p & 1) b = (b & 0xF0) | idx;        // low nibble
-      else       b = (idx << 4) | (b & 0x0F); // high nibble
-    }
-  }
-}
-
 void UIGrid::renderIcon1bit16(int dstX, int dstY, const uint8_t* iconData, uint8_t picoColorIndex, bool transparent)
 {
   static uint8_t tmp4bpp[16 * 16 / 2] = {};
@@ -1182,14 +1156,4 @@ void UIGrid::renderIcon1bit16(int dstX, int dstY, const uint8_t* iconData, uint8
     _spr->pushImage(dstX, dstY, 16, 16, tmp4bpp, C_BLACK, lgfx::palette_4bit, Colors::Pico8Colors);
   else
     _spr->pushImage(dstX, dstY, 16, 16, tmp4bpp, lgfx::palette_4bit, Colors::Pico8Colors);
-}
-
-void UIGrid::renderIcon1bit8(int dstX, int dstY, const uint8_t* iconData, uint8_t picoColorIndex, bool transparent)
-{
-  static uint8_t tmp4bpp[8 * 8 / 2] = {};
-  expand1bpp_to_4bpp_8x8(tmp4bpp, iconData, picoColorIndex);
-  if (transparent)
-    _spr->pushImage(dstX, dstY, 8, 8, tmp4bpp, C_BLACK, lgfx::palette_4bit, Colors::Pico8Colors);
-  else
-    _spr->pushImage(dstX, dstY, 8, 8, tmp4bpp, lgfx::palette_4bit, Colors::Pico8Colors);
 }
