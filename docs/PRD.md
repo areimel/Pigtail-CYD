@@ -69,8 +69,8 @@ Pigtail-CYD is a clean fork of [Pigtail](https://github.com/) — passive RF-awa
 | FR-10 | **Vendor lookup** from compiled MAC-prefix table. | Must |
 | FR-11 | **Watchlist** and **ignorelist** management, persisted as JSON on **SPIFFS** across reboots. | Must |
 | FR-12 | **KML export** of the watchlist to the **SD card** (without GPS coordinates). | Must |
-| FR-13 | **Touch controls**: tap a card to select / open detail; persistent on-screen **action bar** with 8 buttons (MODE / SIZE / WATCH / IGNORE / MUTE / RESET / < / >); **SIZE** cycles grid size; **long-press** on WATCH / IGNORE / RESET for destructive actions (clear watchlist / clear ignorelist / trigger reset). | Must |
-| FR-13a | **UI settings persistence**: grid size, icon mode, and mute flag persist across reboots via JSON on SPIFFS (`/pt_uisettings.json`, version field for forward compatibility). | Must |
+| FR-13 | **Touch controls**: tap a card to select / open detail; persistent on-screen **action bar** with 8 buttons (MODE / SIZE / WATCH / IGNORE / SET / RESET / < / >); **SET** opens the Settings screen; **SIZE** cycles grid size; **long-press** on WATCH / IGNORE / RESET for destructive actions (clear watchlist / clear ignorelist / trigger reset); Mute moved into Settings. | Must |
+| FR-13a | **UI settings persistence**: grid size, icon mode, mute flag, device type filter, hide-ignored flag, refresh rate, and RSSI threshold persist across reboots via JSON on SPIFFS (`/pt_uisettings.json`, version field for forward compatibility). | Must |
 | FR-14 | Render the entire UI flicker-free via an off-screen sprite that is pushed to the display each frame. | Must |
 | FR-15 | Maintain selection lock to a device across snapshot reshuffles so the cursor/selection does not jump. | Should |
 | FR-16 | Surface basic environment status (e.g., scan activity, device counts) in the UI. | Should |

@@ -284,8 +284,8 @@ void UIGrid::pagePrev() { page(-1); }
 
 bool UIGrid::passesFilters(const EntityView& e) const
 {
+  if (HasFlag(e.flags, EntityFlags::Watching)) return true;   // watched always visible — bypasses every filter, including hide-ignored
   if (_hide_ignored && HasFlag(e.flags, EntityFlags::Ignoring)) return false;
-  if (HasFlag(e.flags, EntityFlags::Watching)) return true;   // watched always visible
   if (_rssi_cutoff != RssiThreshold::Off && e.rssi < RssiThresholdDbm(_rssi_cutoff)) return false;
   return (_type_filter_mask & (1u << (int)UIDraw::CategoryOf(e))) != 0;
 }
