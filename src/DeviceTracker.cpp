@@ -743,8 +743,18 @@ void DeviceTracker::initWifiSniffer() {
   wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
   // Promiscuous RX-only sniffer: no association, no TX traffic, no AMPDU/AMSDU
   // aggregation needed. Trim buffer counts to cut static/heap Wi-Fi driver RAM.
-  cfg.static_rx_buf_num = 4;
-  cfg.dynamic_rx_buf_num = 8;
+  // round2 step6: tried lower still (static 3, dynamic 6). esp_wifi.h documents an
+  // explicit minimum only for mgmt_sbuf_num ("minimum value is 6"); static_rx_buf_num/
+  // dynamic_rx_buf_num carry no documented minimum in the installed esp_wifi.h, and this
+  // machine has no local ESP-IDF Kconfig source to check the Kconfig-declared range either
+  // (Arduino-ESP32 ships only the prebuilt driver + generated sdkconfig headers). These are
+  // plain struct-field assignments, not Kconfig-validated at compile time, so this will
+  // build regardless; whether the (closed-source) driver accepts or clamps/rejects it can
+  // only be confirmed at runtime. Step 1's CheckEspErr("esp_wifi_init", ...) will log
+  // loudly if esp_wifi_init() fails -- revert to static=4/dynamic=8 if the next hardware
+  // flash shows that failure.
+  cfg.static_rx_buf_num = 3;
+  cfg.dynamic_rx_buf_num = 6;
   cfg.tx_buf_type = 1;
   cfg.dynamic_tx_buf_num = 8;
   cfg.static_tx_buf_num = 0;
