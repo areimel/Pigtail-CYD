@@ -843,10 +843,10 @@ static void init_obs_queue() {
 }
 
 static StaticTask_t g_proc_tcb;
-static StackType_t  g_proc_stack[8192 / sizeof(StackType_t)];
+static StackType_t  g_proc_stack[3072 / sizeof(StackType_t)]; // hiwater ~760 B used (round2 telemetry): 8192->3072, keeps >=2 KB margin
 
 static StaticTask_t g_hop_tcb;
-static StackType_t  g_hop_stack[4096 / sizeof(StackType_t)];
+static StackType_t  g_hop_stack[2048 / sizeof(StackType_t)];  // hiwater ~684 B used (round2 telemetry): 4096->2048, keeps >=1.3 KB margin
 
 // Handles for stack high-water-mark telemetry (see DeviceTracker::taskStackHighWater).
 static TaskHandle_t g_proc_task_handle = nullptr;
