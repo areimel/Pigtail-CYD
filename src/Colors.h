@@ -1,5 +1,8 @@
 #pragma once
-#include <M5Cardputer.h>
+#ifndef LGFX_USE_V1
+#define LGFX_USE_V1
+#endif
+#include <LovyanGFX.hpp>
 #include <stdint.h>
 #include <array>
 #include "Icons.h"
