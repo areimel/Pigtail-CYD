@@ -112,6 +112,8 @@ Pigtail-CYD is a clean fork of [Pigtail](https://github.com/) — passive RF-awa
 **Key constraints**
 
 1. **RAM budget (the dominant constraint).** On ~520 KB total SRAM, the firmware must simultaneously hold the Wi-Fi stack (~50 KB), NimBLE (~30–40 KB), a 4bpp off-screen sprite (~38 KB for the larger 320 x 240 canvas), and the shared state arrays (tracks + anchors, on the order of ~80–100 KB). State-array sizing (e.g., `MAX_TRACKS`, `MAX_ANCHORS`), sprite color depth, and stack sizes may need tuning to keep stable free-heap headroom. **No PSRAM means no fallback** for large buffers.
+
+   *Measured on hardware 2026-08-23:* static RAM 92,212 B (28.1% of 327,680), flash 1,324,849 B (50.5% of 2,621,440); free heap after Wi-Fi+BLE init 40.3 KB (largest block 38.9 KB), steady state 35–38 KB flat over a 12-minute soak (n≈144 devices), no leak observed.
 2. **Display driver "lottery."** The exact panel (ILI9341 vs ST7789) and color order (BGR / inversion) varies by board batch; the driver/init must accommodate the variant(s) shipped, including the inversion quirk.
 3. **Shared SPI bus.** Touch (XPT2046) and microSD share SPI with (and alongside) the TFT; bus arbitration / chip-select discipline is required so touch sampling and SD access (KML export) do not corrupt display traffic.
 4. **No native USB-CDC.** Serial console is over the CH340/CP2102 bridge; flashing and monitoring use the bridge rather than ESP32-S3 native USB.

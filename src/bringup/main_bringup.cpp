@@ -17,7 +17,9 @@
 #include "Colors.h"
 #include "Logo.h"
 
-#define VERSION "2.0.0-cyd"
+// No local VERSION here: CI greps `#define VERSION "x.y.z"` only from src/main.cpp, so this
+// bring-up sketch (built by a separate [env:cyd-bringup], never released) just labels itself
+// "bring-up" instead of duplicating (and risking drifting from) main.cpp's version string.
 
 static constexpr bool LOGO_HIGH_NIBBLE_FIRST = true;
 static constexpr uint8_t BACKLIGHT = 200;
@@ -103,7 +105,7 @@ void setup()
     lcd.setTextColor(Colors::Pico8Colors[C_WHITE].raw, Colors::Pico8Colors[C_BLACK].raw);
     lcd.setTextDatum(textdatum_t::middle_center);
     lcd.drawString("Pigtail CYD bring-up", lcd.width() / 2, lcd.height() - 24);
-    lcd.drawString(VERSION, lcd.width() / 2, lcd.height() - 12);
+    lcd.drawString("(bring-up)", lcd.width() / 2, lcd.height() - 12);
     lcd.setTextDatum(textdatum_t::top_left);
 
     lcd.endWrite();

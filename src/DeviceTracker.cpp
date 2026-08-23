@@ -120,15 +120,6 @@ static bool parseMac(const char* s, uint8_t out[6]) {
   return true;
 }
 
-static const char* kindToString(EntityKind k) {
-  switch (k) {
-    case EntityKind::WifiAp:     return "WifiAp";
-    case EntityKind::WifiClient: return "WifiClient";
-    case EntityKind::BleAdv:     return "BleAdv";
-    default:                     return "Unknown";
-  }
-}
-
 static bool parseKind(const char* s, EntityKind& out) {
   if (!s) return false;
   if (strcmp(s, "WifiAp") == 0)     { out = EntityKind::WifiAp; return true; }
@@ -141,7 +132,13 @@ static bool parseKind(const char* s, EntityKind& out) {
 
 static Track  g_tracks[MAX_TRACKS];
 static Anchor g_anchors[MAX_ANCHORS];
-static uint16_t g_next_index = 1;
+
+// Widened to uint32_t (I1): Track::index/Anchor::index are still uint16_t, but the
+// allocation counter itself no longer wraps at 65536 the way it did as a uint16_t --
+// with the counter this wide, an actual wrap requires ~4 billion allocations, which is
+// not reachable in a device's runtime. updateEntity() additionally matches on the MAC
+// (not index alone) as defense in depth against any residual index collision.
+static uint32_t g_next_index = 1;
 
 // env segmentation
 static EnvFingerprint g_last_fp{};
@@ -251,7 +248,51 @@ static inline void ignore_apply_to_entities_unlocked() {
   }
 }
 
+// Allocates the next entity index, skipping 0 (0 is not a valid index) if the counter
+// itself ever wraps. See the g_next_index comment above for why that's effectively
+// unreachable in practice.
+static inline uint16_t next_index() {
+  uint32_t idx = g_next_index++;
+  if (g_next_index == 0) g_next_index = 1;
+  return (uint16_t)idx;
+}
+
 // ----------------------------- Helpers -----------------------------
+
+// C1: shared slot-initialisation, used by BOTH the fresh-allocation and the
+// LRU-eviction paths in find_or_alloc_track()/find_or_alloc_anchor(), so a device
+// reoccupying an evicted slot re-applies the persistent ignore table exactly like a
+// brand-new allocation does. Previously only the fresh-allocation path did this --
+// an evicted-and-reallocated slot silently lost its Ignoring flag until the next
+// explicit ignore_apply_to_entities_unlocked() call.
+static inline void init_track_slot_unlocked(Track& t, TrackKind kind, const uint8_t addr[6], uint32_t ts_s) {
+  t = Track{};
+  t.in_use = true;
+  t.kind = kind;
+  memcpy(t.addr, addr, 6);
+  t.vendor = GetVendor(addr);
+  t.flags = EntityFlags::None;
+  if (ignore_contains_unlocked(addr))
+    t.flags |= EntityFlags::Ignoring;
+  t.index = next_index();
+  t.first_seen_s = ts_s;
+  t.last_seen_s  = ts_s;
+  t.last_segment_id = g_segment_id;
+  t.env_hits = 1;
+}
+
+static inline void init_anchor_slot_unlocked(Anchor& a, const uint8_t addr[6], uint32_t ts_s) {
+  a = Anchor{};
+  a.in_use = true;
+  memcpy(a.addr, addr, 6);
+  a.vendor = GetVendor(addr);
+  a.flags = EntityFlags::None;
+  if (ignore_contains_unlocked(addr))
+    a.flags |= EntityFlags::Ignoring;
+  a.index = next_index();
+  a.last_seen_s = ts_s;
+  a.last_rssi = -100;
+}
 
 static float score_track(const Track& t, float stationary_ratio) {
   float T_min = (float)(t.last_seen_s - t.first_seen_s) / 60.0f;
@@ -284,19 +325,7 @@ static Track* find_or_alloc_track(TrackKind kind, const uint8_t addr[6], uint32_
   for (int i = 0; i < MAX_TRACKS; i++) {
     if (!g_tracks[i].in_use) {
       Track& t = g_tracks[i];
-      t = Track{};
-      t.in_use = true;
-      t.kind = kind;
-      memcpy(t.addr, addr, 6);
-      t.vendor = GetVendor(addr);
-      t.flags = EntityFlags::None;
-      if (ignore_contains_unlocked(addr))
-        t.flags |= EntityFlags::Ignoring;
-      t.index = g_next_index++;
-      t.first_seen_s = ts_s;
-      t.last_seen_s  = ts_s;
-      t.last_segment_id = g_segment_id;
-      t.env_hits = 1;
+      init_track_slot_unlocked(t, kind, addr, ts_s);
       return &t;
     }
   }
@@ -314,17 +343,7 @@ static Track* find_or_alloc_track(TrackKind kind, const uint8_t addr[6], uint32_
   if (ev < 0) return nullptr;
 
   Track& t = g_tracks[ev];
-  t = Track{};
-  t.in_use = true;
-  t.kind = kind;
-  memcpy(t.addr, addr, 6);
-  t.vendor = GetVendor(addr);
-  t.flags = EntityFlags::None;
-  t.index = g_next_index++;
-  t.first_seen_s = ts_s;
-  t.last_seen_s  = ts_s;
-  t.last_segment_id = g_segment_id;
-  t.env_hits = 1;
+  init_track_slot_unlocked(t, kind, addr, ts_s);
   return &t;
 }
 
@@ -336,16 +355,7 @@ static Anchor* find_or_alloc_anchor(const uint8_t bssid[6], uint32_t ts_s) {
   for (int i = 0; i < MAX_ANCHORS; i++) {
     if (!g_anchors[i].in_use) {
       Anchor& a = g_anchors[i];
-      a = Anchor{};
-      a.in_use = true;
-      memcpy(a.addr, bssid, 6);
-      a.vendor = GetVendor(bssid);
-      a.flags = EntityFlags::None;
-      if (ignore_contains_unlocked(bssid))
-        a.flags |= EntityFlags::Ignoring;
-      a.index = g_next_index++;
-      a.last_seen_s = ts_s;
-      a.last_rssi = -100;
+      init_anchor_slot_unlocked(a, bssid, ts_s);
       return &a;
     }
   }
@@ -363,14 +373,7 @@ static Anchor* find_or_alloc_anchor(const uint8_t bssid[6], uint32_t ts_s) {
   if (ev < 0) return nullptr;
 
   Anchor& a = g_anchors[ev];
-  a = Anchor{};
-  a.in_use = true;
-  memcpy(a.addr, bssid, 6);
-  a.vendor = GetVendor(bssid);
-  a.flags = EntityFlags::None;
-  a.index = g_next_index++;
-  a.last_seen_s = ts_s;
-  a.last_rssi = -100;
+  init_anchor_slot_unlocked(a, bssid, ts_s);
   return &a;
 }
 
@@ -721,13 +724,21 @@ static void wifi_hop_task(void*) {
 // (previously esp_wifi_init() could exhaust heap allocating RX buffers, log an IDF-level
 // error, and the code would carry on as if nothing happened -- the sniffer was then
 // silently dead for the rest of the session).
-static inline bool CheckEspErr(const char* what, esp_err_t err) {
-  if (err != ESP_OK) {
-    Serial.printf("[wifi-init] %s FAILED: %s (0x%x)\n", what, esp_err_to_name(err), (unsigned)err);
-    return false;
+// M15: `tolerate`, when set, is an additional esp_err_t treated as success -- e.g.
+// ESP_ERR_INVALID_STATE ("already created/initialized") for calls like
+// esp_event_loop_create_default() that are harmless to call redundantly.
+static inline bool CheckEspErr(const char* what, esp_err_t err, esp_err_t tolerate = ESP_OK) {
+  if (err == ESP_OK) {
+    Serial.printf("[wifi-init] %s ok\n", what);
+    return true;
   }
-  Serial.printf("[wifi-init] %s ok\n", what);
-  return true;
+  if (tolerate != ESP_OK && err == tolerate) {
+    Serial.printf("[wifi-init] %s: %s (0x%x) -- already done, treating as ok\n",
+                  what, esp_err_to_name(err), (unsigned)err);
+    return true;
+  }
+  Serial.printf("[wifi-init] %s FAILED: %s (0x%x)\n", what, esp_err_to_name(err), (unsigned)err);
+  return false;
 }
 
 void DeviceTracker::initWifiSniffer() {
@@ -739,7 +750,7 @@ void DeviceTracker::initWifiSniffer() {
   // NOTE: if a future hardware run shows esp_wifi_start() failing without a netif
   // (step 1's logging will make this loud), revert this and restore both calls above
   // esp_wifi_init().
-  CheckEspErr("esp_event_loop_create_default", esp_event_loop_create_default());
+  CheckEspErr("esp_event_loop_create_default", esp_event_loop_create_default(), ESP_ERR_INVALID_STATE);
   wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
   // Promiscuous RX-only sniffer: no association, no TX traffic, no AMPDU/AMSDU
   // aggregation needed. Trim buffer counts to cut static/heap Wi-Fi driver RAM.
@@ -800,7 +811,10 @@ void DeviceTracker::initBleScan() {
   if (!NimBLEDevice::init("")) {
     Serial.println("[ble-init] NimBLEDevice::init FAILED");
   }
-  NimBLEDevice::setPower(ESP_PWR_LVL_P9);
+  // M1: setPower(int8_t dbm, ...) takes a raw dBm value, not an esp_power_level_t enum --
+  // passing ESP_PWR_LVL_P9 (enum value 7) here would silently ask for 7 dBm instead of the
+  // intended +9 dBm. setPowerLevel() takes the enum directly.
+  NimBLEDevice::setPowerLevel(ESP_PWR_LVL_P9);
 
   _bleScan = NimBLEDevice::getScan();
   _bleScan->setScanCallbacks(new ScanCB(), false);
@@ -952,6 +966,10 @@ int DeviceTracker::buildSnapshot(EntityView* out, int maxOut) {
 
   portEXIT_CRITICAL(&g_lock);
 
+  // I6: deliberate release/re-acquire between the tracks and anchors loops (rather than
+  // one critical section spanning both) so the ISR-fed observation queue -- and any other
+  // context waiting on g_lock -- isn't starved for the whole snapshot. Cosmetic side effect:
+  // the tracks and anchors loops may observe two slightly different instants of state.
   portENTER_CRITICAL(&g_lock);
 
   // anchors (APs): showable, but not “suspicious” by default
@@ -1013,7 +1031,12 @@ void DeviceTracker::updateEntity(const EntityView* in)
   {
     for (int i = 0; i < MAX_ANCHORS; ++i) {
       if (!g_anchors[i].in_use) continue;
+      // I1: match on index AND MAC, not index alone -- g_next_index (uint32_t) truncates
+      // into a uint16_t Track/Anchor::index, so after enough allocations an index value
+      // can theoretically be reused by an unrelated entity; the MAC check makes that a
+      // guaranteed no-op instead of silently flipping flags on the wrong device.
       if (g_anchors[i].index != in->index) continue;
+      if (memcmp(g_anchors[i].addr, in->addr, 6) != 0) continue;
 
       if (HasFlag(in->flags, EntityFlags::Watching))
         SetFlag(g_anchors[i].flags, EntityFlags::Watching);
@@ -1038,7 +1061,9 @@ void DeviceTracker::updateEntity(const EntityView* in)
   {
     for (int i = 0; i < MAX_TRACKS; ++i) {
       if (!g_tracks[i].in_use) continue;
+      // I1: match on index AND MAC -- see the anchor loop above for why.
       if (g_tracks[i].index != in->index) continue;
+      if (memcmp(g_tracks[i].addr, in->addr, 6) != 0) continue;
 
       if (HasFlag(in->flags, EntityFlags::Watching))
         SetFlag(g_tracks[i].flags, EntityFlags::Watching);
@@ -1107,7 +1132,7 @@ void DeviceTracker::reset()
   for (int i = 0; i < MAX_ANCHORS; ++i) {
     if (g_anchors[i].in_use) maxIdx = std::max<uint16_t>(maxIdx, g_anchors[i].index);
   }
-  g_next_index = (uint16_t)(maxIdx + 1);
+  g_next_index = (uint32_t)maxIdx + 1;
   if (g_next_index == 0) g_next_index = 1; // paranoia if maxIdx was 0xFFFF
 
   // 3) Reset env segmentation / movement stats (as before)
@@ -1206,7 +1231,7 @@ bool DeviceTracker::readWatchlist()
             memcpy(na.addr, mac_temp, 6);
             na.vendor = GetVendor(mac_temp);
             na.flags  = EntityFlags::None;
-            na.index  = g_next_index++;
+            na.index  = next_index();
             na.last_seen_s = ts;
             na.last_rssi   = -95;
             a = &na;
@@ -1246,7 +1271,7 @@ bool DeviceTracker::readWatchlist()
             memcpy(nt.addr, mac_temp, 6);
             nt.vendor = GetVendor(mac_temp);
             nt.flags  = EntityFlags::None;
-            nt.index  = g_next_index++;
+            nt.index  = next_index();
             nt.first_seen_s = ts;
             nt.last_seen_s  = ts;
             nt.ema_rssi     = -95.0f;
@@ -1316,7 +1341,7 @@ bool DeviceTracker::readWatchlist()
   uint16_t maxIdx = 0;
   for (int i = 0; i < MAX_TRACKS; ++i)  if (g_tracks[i].in_use)  maxIdx = std::max<uint16_t>(maxIdx, g_tracks[i].index);
   for (int i = 0; i < MAX_ANCHORS; ++i) if (g_anchors[i].in_use) maxIdx = std::max<uint16_t>(maxIdx, g_anchors[i].index);
-  g_next_index = (uint16_t)(maxIdx + 1);
+  g_next_index = (uint32_t)maxIdx + 1;
   if (g_next_index == 0) g_next_index = 1;
 
   portEXIT_CRITICAL(&g_lock);

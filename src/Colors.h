@@ -59,7 +59,7 @@ static constexpr uint16_t ARGB_TO_RGB565(uint32_t argb) {
   return RGB565(ARGB_R(argb), ARGB_G(argb), ARGB_B(argb));
 }
 
-// ---- RGB565 palette (for M5.Display + LVGL if using RGB565) ----
+// ---- RGB565 palette (indices into the LGFX_Sprite 4bpp palette; see createPalette() in UIGrid.cpp) ----
 static constexpr uint32_t C_BLACK       = 0;
 static constexpr uint32_t C_DARK_BLUE   = 1;
 static constexpr uint32_t C_DARK_PURPLE = 2;

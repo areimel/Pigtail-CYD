@@ -241,7 +241,9 @@ void loop() {
     g_ui.update();
   }
 
+#ifdef PIGTAIL_HEAP_TELEMETRY
   PrintHeapTelemetryEvery(10000, "main", &g_tracker);
+#endif
 
   delay(1);
 }
