@@ -722,9 +722,18 @@ void DeviceTracker::initWifiSniffer() {
   esp_event_loop_create_default();
   esp_netif_create_default_wifi_sta();
   wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
-  //cfg.static_rx_buf_num = 5;
-  //cfg.dynamic_rx_buf_num = 0;
-  //cfg.dynamic_tx_buf_num = 8;
+  // Promiscuous RX-only sniffer: no association, no TX traffic, no AMPDU/AMSDU
+  // aggregation needed. Trim buffer counts to cut static/heap Wi-Fi driver RAM.
+  cfg.static_rx_buf_num = 4;
+  cfg.dynamic_rx_buf_num = 8;
+  cfg.tx_buf_type = 1;
+  cfg.dynamic_tx_buf_num = 8;
+  cfg.static_tx_buf_num = 0;
+  cfg.ampdu_rx_enable = 0;
+  cfg.ampdu_tx_enable = 0;
+  cfg.amsdu_tx_enable = 0;
+  cfg.nvs_enable = 0;
+  cfg.rx_ba_win = 0;
   esp_wifi_init(&cfg);
 
   // 2. Start Wi-Fi (Required before scanning or promiscuous mode)
