@@ -757,6 +757,13 @@ void DeviceTracker::initWifiSniffer() {
 }
 
 void DeviceTracker::initBleScan() {
+  // Shrink the NimBLE controller's advertisement duplicate-filter cache from its
+  // default of 100 entries to 20 (min allowed is 10); this sizes
+  // bt_cfg.normal_adv_size / ble_ll_rsp_dup_list_count / ble_ll_adv_dup_list_count
+  // and the VHCI dup-cache, saving controller RAM. Independent of
+  // _bleScan->setDuplicateFilter(false) below, which is a separate host-side
+  // app-level filter we intentionally leave off. Must be called before init().
+  NimBLEDevice::setScanDuplicateCacheSize(20);
   NimBLEDevice::init("");
   NimBLEDevice::setPower(ESP_PWR_LVL_P9);
 
