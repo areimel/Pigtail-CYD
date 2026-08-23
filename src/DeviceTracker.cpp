@@ -731,13 +731,15 @@ static inline bool CheckEspErr(const char* what, esp_err_t err) {
 }
 
 void DeviceTracker::initWifiSniffer() {
-  CheckEspErr("esp_netif_init", esp_netif_init());
+  // Promiscuous RX-only capture needs no TCP/IP stack: no lwIP, no netif, no DHCP/IP
+  // assignment ever happens on this device. Dropping esp_netif_init() and
+  // esp_netif_create_default_wifi_sta() removes the lwIP tcpip task (its stack + internal
+  // pools) from the heap entirely. esp_event_loop_create_default() is kept: esp_wifi_init()
+  // registers WIFI_EVENT handlers against the default event loop and needs it to exist.
+  // NOTE: if a future hardware run shows esp_wifi_start() failing without a netif
+  // (step 1's logging will make this loud), revert this and restore both calls above
+  // esp_wifi_init().
   CheckEspErr("esp_event_loop_create_default", esp_event_loop_create_default());
-  if (esp_netif_create_default_wifi_sta() == nullptr) {
-    Serial.println("[wifi-init] esp_netif_create_default_wifi_sta FAILED: returned null");
-  } else {
-    Serial.println("[wifi-init] esp_netif_create_default_wifi_sta ok");
-  }
   wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
   // Promiscuous RX-only sniffer: no association, no TX traffic, no AMPDU/AMSDU
   // aggregation needed. Trim buffer counts to cut static/heap Wi-Fi driver RAM.
