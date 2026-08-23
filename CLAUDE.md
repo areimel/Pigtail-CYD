@@ -2,6 +2,15 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+## Project
+
+Pigtail is firmware that passively observes nearby Wi-Fi and BLE activity, tracks how long devices linger,
+scores them, and renders them on a small display using icons, colors, and retro avatars. It also classifies
+BLE trackers (AirTag/SmartTag/Tile), smart glasses (Meta Ray-Ban, Snap, EssilorLuxottica), and Flock Safety
+surveillance hardware. This **CYD port** replaces the original M5Stack Cardputer's keyboard with a touch
+interface and drops GPS, while preserving the core sensing, classification, and UI features. See `README.md`
+for the user-facing feature list and touch controls.
+
 ## Project status: porting to the Cheap Yellow Display (CYD)
 
 This repo is **Pigtail-CYD**, a clean fork that retargets Pigtail from the M5Stack Cardputer to the
@@ -13,7 +22,7 @@ integration (Phases 5–6). Key planning docs and references:
 - `docs/devices/CYD-ESP32-2432S028R.md` — target hardware reference (pinout, quirks, RAM budget)
 - `docs/devices/M5Cardputer.md` — original device reference (historical)
 - `src/BoardConfig.h` — single source of truth for CYD pins/dimensions (`board::tft`, `board::touch`,
-  `board::speaker`, `board::led`, …). Put every hardware constant here; never scatter pin numbers elsewhere.
+  `board::SPEAKER`, `board::LDR`, `board::BOOT_BTN`, …). Put every hardware constant here; never scatter pin numbers elsewhere.
 
 **Decisions already made (don't re-litigate):** CYD-only, no multi-board HAL; M5Cardputer removed
 entirely; input is touch (tap = select/open, on-screen action bar, long-press = destructive actions);
@@ -23,12 +32,15 @@ touch configured as a panel inside the same `LGFX_Device`.
 **Porting constraints that shape every change:**
 - **RAM is the central risk.** ~290 KB free heap after Wi-Fi, no PSRAM. Wi-Fi (~50 KB) + NimBLE
   (~30–40 KB) + state arrays (~80–100 KB) + framebuffer must coexist. The existing **4bpp indexed
-  sprite** (~38 KB at 320×240) is the key enabler — do not switch to a 16-bit framebuffer. Use
-  `PrintHeapTelemetry()` in `main.cpp` to measure; tune `MAX_TRACKS`/`MAX_ANCHORS`/UI `_items[]` if thin.
-- **Display driver lottery:** the same board ships with ILI9341 *or* ST7789. Planned compile-time
-  switch `-DCYD_PANEL_ST7789` (default ILI9341), plus `cfg.invert` / `cfg.rgb_order` for BGR/inverted boards.
-- **Touch and SD share SPI concerns** — touch is on its own pins (25/32/39/33) and SD on VSPI
-  (5/23/19/18); coexistence must be verified on hardware (Phase 5).
+  sprite** (~38.4 KB at 320×240) is the key enabler — do not switch to a 16-bit framebuffer. The sprite
+  is allocated in `g_ui.begin()` **before** `g_tracker.begin()` brings up Wi-Fi/BLE, so it lands on
+  an unfragmented heap — preserve that initialization order. Use `PrintHeapTelemetry()` in `main.cpp`
+  to measure; tune `MAX_TRACKS`/`MAX_ANCHORS`/UI `_items[]` if thin.
+- **Display driver lottery:** the same board ships with ILI9341 *or* ST7789. Default is ST7789 with
+  invert ON (`-DCYD_INVERT=1`); override to ILI9341/BGR/invert-off via flags `-DCYD_PANEL_ILI9341`,
+  `-DCYD_BGR=0|1`, `-DCYD_INVERT=0|1`, `-DCYD_ROT_OFFSET=0..3`.
+- **Touch is independent of display SPI:** TFT uses HSPI (14/13/12), while XPT2046 touch uses its own pins
+  (CLK 25 / MOSI 32 / MISO 39 / CS 33 / IRQ 36) on VSPI; no contention.
 - Target reuses unchanged: `DeviceTracker`, `Track.h`, the `Ble*` classifiers, `MacPrefixes.h`,
   icons/logo/colors, `RetroAvatar`, `MarkovNameGenerator`, `DeterministicRng`. Replace: display,
   input, audio (LEDC tone on GPIO26), SD pins, board env/partitions. Remove: `GNSSModule`, battery
@@ -43,7 +55,7 @@ waiting for the main build.
 ```bash
 pio run -e cyd                        # build for CYD
 pio run -e cyd -t upload              # build + flash over USB (CH340/CP2102 UART bridge)
-pio device monitor -b 115200          # serial console (USB CDC via bridge)
+pio device monitor -b 115200          # serial console (serial over the CH340/CP2102 USB-UART bridge)
 pio run -e cyd-bringup                # build minimal bringup sketch (splash + touch dots)
 ```
 
