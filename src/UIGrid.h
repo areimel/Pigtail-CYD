@@ -8,6 +8,7 @@
 #include "BoardConfig.h"
 #include "DeviceTracker.h"
 #include "Geometry.h"
+#include "GridLayout.h"
 #include "Icon.h"
 
 class UIGrid
@@ -20,16 +21,10 @@ public:
   void update();
   void handleTouch(uint32_t now_ms);
   void cycleGridIconMode();
+  void cycleGridSize();
 
 private:
   enum class Screen : uint8_t { Grid, Detail };
-
-  enum class GridIconMode : uint8_t
-  {
-    RetroAvatar = 0,
-    RetroAvatarWithMac = 1,
-    LargeIconWithMac = 2,
-  };
 
   // Bottom action bar buttons, left to right.
   enum class BarButton : int8_t { None = -1, Mode = 0, Watch, Ignore, Mute, Reset, PagePrev, PageNext, Count };
@@ -59,16 +54,17 @@ private:
   };
 
 private:
-  // Grid: 9 cols x 6 rows of 32px tiles, above a 320x32 bottom action bar.
-  static constexpr int COLS  = 9;
-  static constexpr int ROWS  = 6;
-  static constexpr int SLOTS = COLS * ROWS;   // 54
-  static constexpr int TILE  = 32;
-
-  static constexpr int GRID_W  = COLS * TILE; // 288
-  static constexpr int GRID_H  = ROWS * TILE; // 192
-  static constexpr int GRID_X0 = 16;
-  static constexpr int GRID_Y0 = 12;
+  // Grid: a runtime-selectable NxM grid of bordered cards (Small/Medium/Large, see
+  // GridLayout.h), above a 320x32 bottom action bar.
+  GridSize _size = GridSize::Medium;
+  const GridLayout& layout() const { return GridLayoutFor(_size); }
+  int  cols()  const { return layout().cols; }
+  int  rows()  const { return layout().rows; }
+  int  slots() const { return layout().slots(); }
+  Rect cardRectFor(int slot) const;
+  void applyGridSize(GridSize s);
+  bool heroIsAvatar() const { return _gridMode != GridIconMode::LargeIconWithMac; }
+  void drawSmallTile(const Rect& card, const EntityView& e);
 
   static constexpr int BAR_H      = 32;
   static constexpr int BAR_Y      = board::tft::HEIGHT - BAR_H; // 208
@@ -91,7 +87,6 @@ private:
   void drawHeader();
   void drawGrid();
   void drawDetail();
-  void drawTile(int slot, int x, int y);
   void drawActionBar();
   void playSound(int frequency, int duration);
   void playConfirmTones();

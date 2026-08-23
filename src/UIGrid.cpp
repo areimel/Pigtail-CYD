@@ -132,6 +132,12 @@ void UIGrid::begin(DeviceTracker* tracker)
 
   createSprite();
 
+  UISettingsData st;
+  LoadUISettings(st);
+  _size = st.size;
+  _gridMode = st.icon_mode;
+  _muted = st.muted;
+
   _offset = 0;
   _sel_slot = 0;
   _sel_idx = -1;
@@ -231,7 +237,7 @@ void UIGrid::update()
 void UIGrid::setSelectionSlot(int slot)
 {
   if (slot < 0) slot = 0;
-  if (slot >= SLOTS) slot = SLOTS - 1;
+  if (slot >= slots()) slot = slots() - 1;
   _sel_slot = slot;
 
   int idx = _offset + _sel_slot;
@@ -260,12 +266,14 @@ void UIGrid::syncSelectionToId()
   if (found < 0) return;
 
   // Keep same row/col visual position when possible
-  const int selRow = _sel_slot / COLS;
-  const int selCol = _sel_slot % COLS;
+  const int c = cols();
+  const int r = rows();
+  const int selRow = _sel_slot / c;
+  const int selCol = _sel_slot % c;
 
-  int desiredOffset = (found / COLS) * COLS - selRow * COLS;
+  int desiredOffset = (found / c) * c - selRow * c;
 
-  const int mo = maxOffset(); // row-aligned, unlike a plain (_count - SLOTS)
+  const int mo = maxOffset(); // row-aligned, unlike a plain (_count - slots())
   desiredOffset = std::max(0, std::min(desiredOffset, mo));
   _offset = desiredOffset;
 
@@ -273,10 +281,10 @@ void UIGrid::syncSelectionToId()
 
   // Clamp into visible grid; try to preserve column where possible
   if (newSlot < 0) newSlot = 0;
-  if (newSlot >= SLOTS) {
+  if (newSlot >= slots()) {
     // attempt to land in same col on last visible row
-    newSlot = (ROWS - 1) * COLS + selCol;
-    if (newSlot >= SLOTS) newSlot = SLOTS - 1;
+    newSlot = (r - 1) * c + selCol;
+    if (newSlot >= slots()) newSlot = slots() - 1;
   }
 
   _sel_slot = newSlot;
@@ -284,11 +292,13 @@ void UIGrid::syncSelectionToId()
 
 int UIGrid::maxOffset() const
 {
-  if (_count <= SLOTS) return 0;
+  const int c = cols();
+  const int r = rows();
+  if (_count <= slots()) return 0;
 
-  const int lastRow = (_count - 1) / COLS;
-  const int firstVisibleRow = std::max(0, lastRow - (ROWS - 1));
-  return firstVisibleRow * COLS;
+  const int lastRow = (_count - 1) / c;
+  const int firstVisibleRow = std::max(0, lastRow - (r - 1));
+  return firstVisibleRow * c;
 }
 
 void UIGrid::page(int dir)
@@ -298,7 +308,7 @@ void UIGrid::page(int dir)
   const int mo = maxOffset();
   if (mo <= 0) return;
 
-  int newOffset = _offset + dir * SLOTS;
+  int newOffset = _offset + dir * slots();
   if (newOffset < 0) newOffset = 0;
   if (newOffset > mo) newOffset = mo;
   if (newOffset == _offset) return;
@@ -320,6 +330,33 @@ void UIGrid::pagePrev() { page(-1); }
 void UIGrid::cycleGridIconMode()
 {
   _gridMode = (GridIconMode)(((int)_gridMode + 1) % 3);
+}
+
+void UIGrid::cycleGridSize()
+{
+  applyGridSize((GridSize)(((int)_size + 1) % (int)GridSize::Count));
+}
+
+void UIGrid::applyGridSize(GridSize s)
+{
+  if (s == _size) return;
+
+  const int selIdx = _sel_idx; // absolute index into _items, or -1
+
+  _size = s;
+
+  const GridLayout& L = layout();
+  if (selIdx >= 0 && selIdx < _count) {
+    const int row = selIdx / L.cols;
+    const int firstRow = std::max(0, row - L.rows / 2);
+    _offset = std::min(firstRow * L.cols, maxOffset());
+    setSelectionSlot(std::clamp(selIdx - _offset, 0, L.slots() - 1));
+  } else {
+    _offset = 0;
+    setSelectionSlot(0);
+  }
+
+  playSound(600, 100);
 }
 
 void UIGrid::openDetail()
@@ -547,18 +584,15 @@ void UIGrid::onBarLongPress(BarButton b)
 
 int UIGrid::hitTestTile(uint16_t x, uint16_t y) const
 {
-  if (x < GRID_X0 || y < GRID_Y0) return -1;
-  if (x >= GRID_X0 + GRID_W || y >= GRID_Y0 + GRID_H) return -1;
+  const GridLayout& L = layout();
+  if (x < L.x0 || y < L.y0) return -1;
 
-  const int col = (x - GRID_X0) / TILE;
-  const int row = (y - GRID_Y0) / TILE;
-  if (col < 0 || col >= COLS || row < 0 || row >= ROWS) return -1;
+  const int col = (x - L.x0) / L.pitch_x;
+  const int row = (y - L.y0) / L.pitch_y;
+  if (col >= L.cols || row >= L.rows) return -1;
 
-  const int slot = row * COLS + col;
-  const int idx = _offset + slot;
-  if (idx < 0 || idx >= _count) return -1; // empty slot: nothing to tap
-
-  return slot;
+  const int slot = row * L.cols + col;
+  return (_offset + slot >= 0 && _offset + slot < _count) ? slot : -1;
 }
 
 UIGrid::BarButton UIGrid::hitTestBar(uint16_t x, uint16_t y) const
@@ -684,9 +718,11 @@ void UIGrid::drawHeader()
   // not necessarily page-aligned (a multiple of SLOTS) -- e.g. once the list scrolls past
   // one page, _offset can land mid-page. Deriving curPage/totalPages from rows instead of
   // straight offset/SLOTS division keeps the indicator correct in that case.
-  const int totalRows = (_count > 0) ? ((_count + COLS - 1) / COLS) : 1;
-  const int totalPages = (totalRows + ROWS - 1) / ROWS;
-  const int curPage = (_offset / COLS) / ROWS + 1;
+  const int c = cols();
+  const int r = rows();
+  const int totalRows = (_count > 0) ? ((_count + c - 1) / c) : 1;
+  const int totalPages = (totalRows + r - 1) / r;
+  const int curPage = (_offset / c) / r + 1;
 
   // Sized for the worst case of two full-width %d's (INT_MIN is 11 chars) plus '/' and NUL,
   // so -Wformat-truncation can't flag this even though curPage/totalPages are always small.
@@ -707,33 +743,28 @@ void UIGrid::drawGrid()
 
   drawHeader();
 
-  int sel_x = 0;
-  int sel_y = 0;
+  Rect selCard{ 0, 0, 0, 0 };
 
-  for (int slot = 0; slot < SLOTS; ++slot)
+  const int n = slots();
+  for (int slot = 0; slot < n; ++slot)
   {
     const int idx = _offset + slot;
-
-    const int col = slot % COLS;
-    const int row = slot / COLS;
-    const int x = GRID_X0 + col * TILE;
-    const int y = GRID_Y0 + row * TILE;
+    const Rect card = cardRectFor(slot);
 
     if (idx >= 0 && idx < _count)
-      drawTile(slot, x, y);
+      drawSmallTile(card, _items[idx]);
 
     if (slot == _sel_slot) {
-      sel_x = x;
-      sel_y = y;
+      selCard = card;
     }
   }
 
   // Loading indicator under tiles until enough items collected
-  drawLoadingIndicatorIfNeeded(GRID_X0, GRID_Y0, GRID_W);
+  drawLoadingIndicatorIfNeeded(layout().x0, layout().y0, layout().grid_w());
 
-  // Draw selection
-  _spr->drawRect(sel_x, sel_y, TILE, TILE, C_YELLOW);
-  _spr->drawRect(sel_x - 1, sel_y - 1, TILE + 2, TILE + 2, C_YELLOW);
+  // Draw selection ring around the selected card
+  _spr->drawRect(selCard.x, selCard.y, selCard.w, selCard.h, C_YELLOW);
+  _spr->drawRect(selCard.x - 1, selCard.y - 1, selCard.w + 2, selCard.h + 2, C_YELLOW);
 
   drawActionBar();
 
@@ -743,7 +774,7 @@ void UIGrid::drawGrid()
 void UIGrid::drawLoadingIndicatorIfNeeded(int start_x, int start_y, int gridW)
 {
   if (!_sprInit) return;
-  if (_count >= LOADING_HIDE_COUNT) return;
+  if (_count >= std::min(LOADING_HIDE_COUNT, slots())) return;
 
   // Advance animation frame
   const uint32_t ms = millis();
@@ -754,20 +785,29 @@ void UIGrid::drawLoadingIndicatorIfNeeded(int start_x, int start_y, int gridW)
 
   // Center of the GRID area (not the whole screen)
   const int cx = start_x + (gridW / 2) - 8;  // -8 => half of 16
-  const int cy = start_y + (GRID_H / 2) - 8;
+  const int cy = start_y + (layout().grid_h() / 2) - 8;
 
   // Draw as 16x16 1bpp, tinted light-grey
   renderIcon1bit16(cx, cy, Icons::IconLoading_16x16[_loading_frame], C_LIGHT_GREY, true);
 }
 
-void UIGrid::drawTile(int slot, int x, int y)
+Rect UIGrid::cardRectFor(int slot) const
 {
-  const int idx = _offset + slot;
-  if (idx < 0 || idx >= _count) return;
+  const GridLayout& L = layout();
+  const int col = slot % L.cols;
+  const int row = slot / L.cols;
+  return Rect{ L.x0 + col * L.pitch_x, L.y0 + row * L.pitch_y, L.card_w, L.card_h };
+}
 
-  const auto& e = _items[idx];
+void UIGrid::drawSmallTile(const Rect& card, const EntityView& e)
+{
+  const uint8_t borderColor = HasFlag(e.flags, EntityFlags::Watching) ? C_RED : C_DARK_GREY;
 
-  renderGridIconToSprite(x, y, e);
+  _spr->fillRect(card.x, card.y, card.w, card.h, C_DARK_BLUE);
+  _spr->drawRect(card.x, card.y, card.w, card.h, borderColor);
+
+  // Note: the 32x32 icon image has its own black background pixels, which is fine for now.
+  renderGridIconToSprite(card.x + 1, card.y + 1, e);
 }
 
 void UIGrid::drawActionBar()
