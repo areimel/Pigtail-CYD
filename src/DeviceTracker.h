@@ -35,6 +35,13 @@ public:
   void clearWatchlist();
   void clearIgnorelist();
 
+  // Bulk-ignore every entity in items[] (the UI's current filtered snapshot),
+  // skipping entities flagged Watching. Sets EntityFlags::Ignoring on the live
+  // track/anchor and adds the MAC to the ignore table. One writeIgnorelist()
+  // at the end (outside locks). Returns the count newly ignored, or -1 if the
+  // ignore table filled up (partial adds are kept and persisted).
+  int ignoreVisible(const EntityView* items, int count);
+
 private:
   NimBLEScan* _bleScan;
 

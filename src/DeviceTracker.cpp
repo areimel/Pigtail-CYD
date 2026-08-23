@@ -1674,3 +1674,82 @@ void DeviceTracker::clearIgnorelist()
   writeIgnorelist();
   Serial.println("[ignorelist] cleared");
 }
+
+int DeviceTracker::ignoreVisible(const EntityView* items, int count)
+{
+  int  added = 0;
+  bool table_full = false;
+
+  for (int idx = 0; idx < count; ++idx) {
+    const EntityView& in = items[idx];
+
+    // The user is deliberately tracking watched entities; Watch/Ignore are
+    // mutually exclusive elsewhere (UIGrid::toggleEntityFlag). Check the
+    // view's flags here (cheap, avoids taking the lock for an obvious skip);
+    // the live struct's flags are re-checked below under the lock.
+    if (HasFlag(in.flags, EntityFlags::Watching)) continue;
+
+    // Rule 1: one bounded critical section per item, not one spanning the
+    // whole snapshot -- see buildSnapshot's I6 comment for why long lock
+    // holds starve the ISR-fed observation queue.
+    portENTER_CRITICAL(&g_lock);
+
+    if (in.kind == EntityKind::WifiAp)
+    {
+      for (int i = 0; i < MAX_ANCHORS; ++i) {
+        if (!g_anchors[i].in_use) continue;
+        // I1: match on index AND MAC, not index alone -- see updateEntity for why.
+        if (g_anchors[i].index != in.index) continue;
+        if (memcmp(g_anchors[i].addr, in.addr, 6) != 0) continue;
+
+        if (HasFlag(g_anchors[i].flags, EntityFlags::Watching)) break; // watched: skip
+        if (HasFlag(g_anchors[i].flags, EntityFlags::Ignoring)) break; // already ignoring
+
+        if (ignore_add_unlocked(g_anchors[i].addr)) {
+          SetFlag(g_anchors[i].flags, EntityFlags::Ignoring);
+          added++;
+        } else {
+          table_full = true;
+        }
+        break;
+      }
+    }
+    else
+    {
+      for (int i = 0; i < MAX_TRACKS; ++i) {
+        if (!g_tracks[i].in_use) continue;
+        // I1: match on index AND MAC -- see updateEntity for why.
+        if (g_tracks[i].index != in.index) continue;
+        if (memcmp(g_tracks[i].addr, in.addr, 6) != 0) continue;
+
+        if (HasFlag(g_tracks[i].flags, EntityFlags::Watching)) break; // watched: skip
+        if (HasFlag(g_tracks[i].flags, EntityFlags::Ignoring)) break; // already ignoring
+
+        if (ignore_add_unlocked(g_tracks[i].addr)) {
+          SetFlag(g_tracks[i].flags, EntityFlags::Ignoring);
+          added++;
+        } else {
+          table_full = true;
+        }
+        break;
+      }
+    }
+
+    portEXIT_CRITICAL(&g_lock);
+
+    // Rule 5: stop iterating once the ignore table is full; partial adds made
+    // so far are kept and persisted below.
+    if (table_full) break;
+  }
+
+  // Single writeIgnorelist() outside any lock, after all mutations are done.
+  writeIgnorelist();
+
+  if (table_full) {
+    Serial.printf("[ignorelist] ignoreVisible: table full, added %d before stopping\n", added);
+    return -1;
+  }
+
+  Serial.printf("[ignorelist] ignoreVisible: added %d\n", added);
+  return added;
+}
