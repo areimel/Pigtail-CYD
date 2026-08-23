@@ -1,6 +1,8 @@
 #include "UISettings.h"
+#include <Arduino.h>
 #include <SPIFFS.h>
 #include <ArduinoJson.h>
+#include <cstring>
 
 static constexpr const char* PATH_UISETTINGS_JSON = "/pt_uisettings.json";
 

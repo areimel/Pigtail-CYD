@@ -33,10 +33,8 @@ struct CardLayout {
   Point rssiTxt, scoreTxt, ageTxt, winTxt;  // individual stat text fields
 };
 
-namespace {
-
 // === GridLayout tables ===
-static constexpr GridLayout kGridLayouts[3] = {
+inline constexpr GridLayout kGridLayouts[3] = {
   // Small: 8x5, 36x36 pitch, 34x34 cards, (16,20)
   GridLayout{8, 5, 36, 36, 34, 34, 16, 20},
   // Medium: 4x3, 78x64 pitch, 76x62 cards, (4,14)
@@ -46,7 +44,7 @@ static constexpr GridLayout kGridLayouts[3] = {
 };
 
 // === CardLayout tables ===
-static constexpr CardLayout kCardLayouts[3] = {
+inline constexpr CardLayout kCardLayouts[3] = {
   // Small: only useIconComposite=true, all else absent/zero
   CardLayout{
     true,                                      // useIconComposite
@@ -115,8 +113,6 @@ static_assert(kGridLayouts[2].y0 >= 12,
 static_assert(kGridLayouts[2].pitch_x - kGridLayouts[2].card_w == 2 &&
               kGridLayouts[2].pitch_y - kGridLayouts[2].card_h == 2,
               "Large grid: pitch must be card + 2");
-
-}  // anonymous namespace
 
 inline const GridLayout& GridLayoutFor(GridSize s) {
   int idx = static_cast<int>(s);

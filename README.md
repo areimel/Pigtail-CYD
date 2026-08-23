@@ -78,7 +78,7 @@ Interaction is entirely touch-driven on a resistive XPT2046 screen:
 | Clear ignorelist | Hold **IGNORE** button for 2 seconds (confirmation tone; dual-tone beep plays) |
 
 **Bottom action bar:** 32 px fixed bar at the bottom with 8 labeled 40 px-wide buttons: `MODE │ SIZE │ WATCH │ IGNORE │ MUTE │ RESET │ < │ >`.
-**Grid:** User-selectable size (Small/Medium/Large) displayed as cards with dark-blue fill, grey borders, and black gutters. Watched devices get a red border; ignored devices are dimmed. Every card shows badges (watch/ignore/tracker/glasses/Flock).
+**Grid:** User-selectable size (Small/Medium/Large) displayed as cards with dark-blue fill, grey borders, and black gutters. Watched devices get a red border; ignored devices are dimmed (Medium/Large; Small shows the ignore badge). Every card shows badges (watch/ignore/tracker/glasses/Flock).
 **Selection lock:** the UI remembers your selection across list reshuffles, so your cursor doesn't jump
 when new devices appear or the list is re-sorted.
 
@@ -88,9 +88,9 @@ Tap the **SIZE** button to cycle between three grid layouts, each optimized for 
 
 | Size | Grid | Visible per page | Card (px) | Contents |
 |---|---|---|---|---|
-| **Small** | 8 × 5 | 40 | 34 × 34 | Icon tile (vertical RSSI/score bars, vendor icon or RetroAvatar, badges, MAC) |
+| **Small** | 8 × 5 | 40 | 34 × 34 | Mode-dependent (MODE button): RetroAvatar + name, or vertical RSSI/score bars + RetroAvatar/vendor icon + badges + MAC |
 | **Medium** (default) | 4 × 3 | 12 | 76 × 62 | Hero (RetroAvatar or vendor icon), retro name, badge row, horizontal RSSI + score bars, type |
-| **Large** | 3 × 2 | 6 | 102 × 94 | Everything in Medium + RSSI in dBm, score, age since first seen, seen-window count, compact MAC |
+| **Large** | 3 × 2 | 6 | 102 × 94 | Everything in Medium + RSSI in dBm, score, age (time observed; for APs, time since last seen), seen-window count, compact MAC |
 
 ---
 
@@ -99,7 +99,7 @@ Tap the **SIZE** button to cycle between three grid layouts, each optimized for 
 ### Grid view (main view)
 The main screen displays your tracked entities on a 320×240 display in a user-selectable grid layout (Small/Medium/Large, see table above), with a 32 px bottom action bar. Each card represents one tracked entity (Wi-Fi client, BLE device, or AP). Cards are rendered as dark-blue tiles with grey borders and 2 px black gutters. The grid is scrollable page-by-page using the `<` and `>` buttons in the action bar.
 
-**Key design goal:** cards are visually distinct and scannable at a glance. Watched devices show a red border; ignored devices are dimmed. Badges (watch/ignore/tracker/glasses/Flock) appear consistently across all sizes.
+**Key design goal:** cards are visually distinct and scannable at a glance. Watched devices show a red border; ignored devices are dimmed (Medium/Large; Small shows the ignore badge). Badges (watch/ignore/tracker/glasses/Flock) appear consistently across all sizes.
 
 #### Grid icon modes
 Tap the **MODE** button on the action bar to toggle the card hero between:
@@ -128,12 +128,17 @@ Entity types use consistent accent colors so you can differentiate categories in
 ---
 
 ### Detail view
-Selecting an entity opens a detail screen with the same card chrome (dark-blue fill, grey border) and a larger 48 px hero (RetroAvatar or vendor icon). The detail view displays:
+Selecting an entity opens a detail screen with the same card chrome (dark-blue fill, grey border) and a larger 48 px hero (RetroAvatar or vendor icon) displayed at the top-right. The detail view displays the following in the body (when applicable):
 
-- A large hero on the left (RetroAvatar or vendor/type icon, 48 px)
-- A generated "retro" name (top row, larger text)
-- Text details (MAC address, RSSI, score, type, vendor)
-- Badges (watch/ignore/tracker/glasses/Flock) matching the grid
+- SSID (Wi-Fi AP only)
+- Vendor
+- Tracker type (with Google/Samsung sub-type if applicable)
+- Glasses type
+- Flock type
+- MAC address (with `[R]` indicator when randomized)
+- RSSI (in dBm)
+- Score (0–100)
+- Status-icon stack (watch/ignore, tracker, glasses, Flock) at bottom-right
 
 Detail has no prev/next stepping between entities — tap the content area to return to the grid and pick another device.
 
@@ -200,6 +205,8 @@ Pigtail includes a **watchlist** feature to help you keep specific devices pinne
 Watchlisted devices are **persisted to flash memory**, so your selections survive reboots and power cycles without needing to re-tag devices each time. In addition, watchlisted entries are automatically **sorted to the front of the list**, ensuring the devices you care about remain visible even as new BLE/Wi-Fi targets appear and the list grows.
 
 To **clear the entire watchlist**, hold the **WATCH** button on the action bar for 2 seconds. A descending two-tone sound confirms the action. Similarly, hold the **IGNORE** button for 2 seconds to **clear the entire ignorelist**.
+
+**UI settings persistence:** Grid size, icon mode (RetroAvatar / vendor icon), and mute state persist across reboots in `/pt_uisettings.json` on SPIFFS, so your layout and preferences are restored when the device restarts.
 
 ## How it works (high level)
 

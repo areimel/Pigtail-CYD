@@ -49,11 +49,18 @@ void DrawDeviceCard(LGFX_Sprite& s, Icon& icon, Indexed4bppImage& scratch,
 
     // 2. hero
     const uint32_t id = UIDraw::HashMac32_Fnv1a(e.addr);
+    icon.Reset(id);
     if (L.heroBox != 0 && L.hero.x != -1 && L.hero.y != -1)
     {
         const uint8_t* icon16 = nullptr;
         uint8_t color = 0;
         UIDraw::HeroIconAndColor(e, icon16, color);
+        // Low-contrast icon colours (e.g. Microsoft/Sony) get bumped to a lighter grey
+        // so the hero glyph stays visible against the card fill.
+        if (color == C_DARK_GREY || color == C_BLACK)
+        {
+            color = C_LIGHT_GREY;
+        }
         UIDraw::Hero(s, icon, scratch, card.x + L.hero.x, card.y + L.hero.y, L.heroBox,
                      id, heroIsAvatar, icon16, st.dimmed ? C_DARK_GREY : color);
     }
@@ -61,8 +68,7 @@ void DrawDeviceCard(LGFX_Sprite& s, Icon& icon, Indexed4bppImage& scratch,
     // 3. name
     if (L.name.x != -1 && L.name.y != -1 && L.nameClipW != 0)
     {
-        icon.Reset(id);
-        const std::string name = icon.Name();
+        const std::string& name = icon.Name();
         UIDraw::TextClipped(s, card.x + L.name.x, card.y + L.name.y, L.nameClipW,
                              st.textPrimary, st.fill, name.c_str());
     }
@@ -112,14 +118,14 @@ void DrawDeviceCard(LGFX_Sprite& s, Icon& icon, Indexed4bppImage& scratch,
     {
         char buf[16];
         std::snprintf(buf, sizeof(buf), "%ddBm", e.rssi);
-        UIDraw::TextClipped(s, card.x + L.rssiTxt.x, card.y + L.rssiTxt.y, 41, st.textSecondary,
+        UIDraw::TextClipped(s, card.x + L.rssiTxt.x, card.y + L.rssiTxt.y, 42, st.textSecondary,
                              st.fill, buf);
     }
     if (L.scoreTxt.x != -1 && L.scoreTxt.y != -1)
     {
         char buf[16];
         std::snprintf(buf, sizeof(buf), "S:%d", (int)e.score);
-        UIDraw::TextClipped(s, card.x + L.scoreTxt.x, card.y + L.scoreTxt.y, 41, st.textSecondary,
+        UIDraw::TextClipped(s, card.x + L.scoreTxt.x, card.y + L.scoreTxt.y, 42, st.textSecondary,
                              st.fill, buf);
     }
     if (L.ageTxt.x != -1 && L.ageTxt.y != -1)
@@ -128,14 +134,14 @@ void DrawDeviceCard(LGFX_Sprite& s, Icon& icon, Indexed4bppImage& scratch,
         UIDraw::FormatAge(e.age_s, age);
         char buf[16];
         std::snprintf(buf, sizeof(buf), "T+%s", age);
-        UIDraw::TextClipped(s, card.x + L.ageTxt.x, card.y + L.ageTxt.y, 41, st.textSecondary,
+        UIDraw::TextClipped(s, card.x + L.ageTxt.x, card.y + L.ageTxt.y, 42, st.textSecondary,
                              st.fill, buf);
     }
     if (L.winTxt.x != -1 && L.winTxt.y != -1)
     {
         char buf[16];
         std::snprintf(buf, sizeof(buf), "W:%lu", (unsigned long)e.seen_windows);
-        UIDraw::TextClipped(s, card.x + L.winTxt.x, card.y + L.winTxt.y, 41, st.textSecondary,
+        UIDraw::TextClipped(s, card.x + L.winTxt.x, card.y + L.winTxt.y, 42, st.textSecondary,
                              st.fill, buf);
     }
 }

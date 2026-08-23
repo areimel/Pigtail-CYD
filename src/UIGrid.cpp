@@ -63,15 +63,17 @@ void UIGrid::begin(DeviceTracker* tracker)
 
   createSprite();
 
+  // Prime the scratch image at the largest size any Avatar()/Hero() call will need (48x48,
+  // i.e. scale 4) so later scale-2/scale-4 avatar renders never trigger a heap reallocation.
+  // Do this before LoadUISettings() so the long-lived allocation lands before the transient
+  // ArduinoJson parsing arena.
+  _grid.Reset(48, 48);
+
   UISettingsData st;
   LoadUISettings(st);
   _size = st.size;
   _gridMode = st.icon_mode;
   _muted = st.muted;
-
-  // Prime the scratch image at the largest size any Avatar()/Hero() call will need (48x48,
-  // i.e. scale 4) so later scale-2/scale-4 avatar renders never trigger a heap reallocation.
-  _grid.Reset(48, 48);
 
   _offset = 0;
   _sel_slot = 0;
@@ -890,7 +892,7 @@ void UIGrid::drawDetail()
 
   // ---- Retro name ----
   _icon.Reset(id);
-  const std::string name = _icon.Name();
+  const std::string& name = _icon.Name();
 
   // ---- Hero image: 48px box, top-right ----
   const uint8_t* icon16 = nullptr;
@@ -1014,6 +1016,7 @@ void UIGrid::renderGridIconToSprite(int dstX, int dstY, const EntityView& e)
     case GridIconMode::RetroAvatar:        iconType = Icon::IconType::RetroAvatar; break;
     case GridIconMode::RetroAvatarWithMac: iconType = Icon::IconType::RetroAvatarWithMac; break;
     case GridIconMode::LargeIconWithMac:   iconType = Icon::IconType::LargeIconWithMac; break;
+    case GridIconMode::Count:              break;
   }
 
   // bar1Value must be 0..1 based on RSSI (no dB text overlay)

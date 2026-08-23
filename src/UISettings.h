@@ -19,7 +19,7 @@ struct UISettingsData {
   bool muted = false;
 };
 
-/// Loads /pt_uisettings.json into `out`. Returns false (and leaves `out` at defaults)
+/// Loads /pt_uisettings.json into `out`. Returns false (and does not modify `out`)
 /// if the file is missing/empty/unparseable or its version is newer than supported.
 /// Missing individual fields keep their defaults. Never throws, never blocks boot.
 bool LoadUISettings(UISettingsData& out);

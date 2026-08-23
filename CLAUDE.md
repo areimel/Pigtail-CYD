@@ -156,7 +156,7 @@ flag with a version field for forward compatibility. KML export is not supported
 4bpp/16-color) then pushes it, to avoid flicker. Layout: a user-selectable grid size (Small 8×5 / Medium 4×3 /
 Large 3×2) rendered as cards with dark-blue fill, grey borders, and black gutters; a 32 px bottom action bar
 of 8 × 40 px buttons (`MODE │ SIZE │ WATCH │ IGNORE │ MUTE │ RESET │ < │ >`). Selected cards show a 2 px yellow ring;
-watched devices get a red border; ignored devices are dimmed. Badges (watch/ignore/tracker/glasses/Flock) appear
+watched devices get a red border; ignored devices are dimmed (Medium/Large; Small shows the ignore badge). Badges (watch/ignore/tracker/glasses/Flock) appear
 consistently across all sizes. Two interaction modes (Grid view and Detail overlay). Selection is "locked" to a
 device id/kind across list reshuffles (`syncSelectionToId`) so the cursor doesn't jump when the sorted snapshot
 changes underneath. Touch input routes via `handleTouch()`: tap a card → opens detail; tap content area → close
