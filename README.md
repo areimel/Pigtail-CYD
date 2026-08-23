@@ -69,7 +69,7 @@ Interaction is entirely touch-driven on a resistive XPT2046 screen:
 | Close detail | Tap the content area (outside the action bar) |
 | Watch device | Tap **WATCH** button in action bar (device gets red border) |
 | Ignore device | Tap **IGNORE** button in action bar (device is dimmed) |
-| Toggle sound | Tap **MUTE** button in action bar |
+| Open Settings | Tap **SET** button in action bar; tap again to close and return to grid |
 | Cycle grid size | Tap **SIZE** button in action bar (cycles Small → Medium → Large) |
 | Cycle card icon mode | Tap **MODE** button (toggles RetroAvatar ↔ vendor/type icon as card hero) |
 | Scroll grid up/down | Tap **`<`** or **`>`** buttons to page by a full page of the current size |
@@ -77,7 +77,7 @@ Interaction is entirely touch-driven on a resistive XPT2046 screen:
 | Clear watchlist | Hold **WATCH** button for 2 seconds (confirmation tone; dual-tone beep plays) |
 | Clear ignorelist | Hold **IGNORE** button for 2 seconds (confirmation tone; dual-tone beep plays) |
 
-**Bottom action bar:** 32 px fixed bar at the bottom with 8 labeled 40 px-wide buttons: `MODE │ SIZE │ WATCH │ IGNORE │ MUTE │ RESET │ < │ >`.
+**Bottom action bar:** 32 px fixed bar at the bottom with 8 labeled 40 px-wide buttons: `MODE │ SIZE │ WATCH │ IGNORE │ SET │ RESET │ < │ >`.
 **Grid:** User-selectable size (Small/Medium/Large) displayed as cards with dark-blue fill, grey borders, and black gutters. Watched devices get a red border; ignored devices are dimmed (Medium/Large; Small shows the ignore badge). Every card shows badges (watch/ignore/tracker/glasses/Flock).
 **Selection lock:** the UI remembers your selection across list reshuffles, so your cursor doesn't jump
 when new devices appear or the list is re-sorted.
@@ -141,6 +141,20 @@ Selecting an entity opens a detail screen with the same card chrome (dark-blue f
 - Status-icon stack (watch/ignore, tracker, glasses, Flock) at bottom-right
 
 Detail has no prev/next stepping between entities — tap the content area to return to the grid and pick another device.
+
+---
+
+### Settings menu
+Tap the **SET** button on the action bar to open the Settings screen — a third full-screen view alongside Grid and Detail. The Settings menu provides controls for filtering, display tuning, and device management:
+
+- **Device type filter:** Six checkboxes to show/hide Routers/APs, Wi-Fi devices, BLE devices, BLE trackers, Smart glasses, and Flock surveillance hardware. Hidden categories are removed from the grid entirely.
+- **Hide ignored devices:** Toggle to completely remove ignored devices from the grid (default off, preserving the classic dim-and-sink behavior).
+- **Refresh rate:** Cycler controlling visual update frequency (RT / 5s / 10s). Affects only the grid snapshot refresh rate; touch response and internal Wi-Fi/BLE sensing are unaffected.
+- **RSSI limit:** Cycler to hide weak signals (OFF / NEAR −65 dBm / MID −80 dBm / FAR −90 dBm). Devices weaker than the cutoff are hidden.
+- **Whitelist nearby (hold 2 s):** Action row that bulk-adds every currently visible (post-filter) device to the ignore list, useful for whitelisting your own/friends' devices. Skips devices already in the watch list. Long-press with the usual 2 s red progress affordance; confirm tones on success, low error tone if the ignore table is full.
+- **Sound toggle:** Checkbox to mute/unmute the device's audio feedback.
+
+**Note:** Watched devices always bypass all filters and remain visible regardless of settings.
 
 ---
 

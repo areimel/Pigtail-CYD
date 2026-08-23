@@ -147,23 +147,24 @@ These enums + the `Track`/`Anchor`/`EntityView` structs all live in `src/Track.h
 **Persistence.** Watchlist/ignorelist/UI settings are JSON on **SPIFFS** (`/pt_watchlist.json`, `/pt_ignorelist.json`,
 `/pt_uisettings.json`) so tags and preferences survive reboots. The watchlist file has a version field — MAC byte
 order changed between formats (`readWatchlist` handles the legacy NimBLE little-endian layout), so preserve that
-compatibility when touching serialization. UI settings (`/pt_uisettings.json`) stores grid size, icon mode, and mute
-flag with a version field for forward compatibility. KML export is not supported in this port.
+compatibility when touching serialization. UI settings (`/pt_uisettings.json`) stores grid size, icon mode, mute
+flag, device type filter mask, hide-ignored flag, refresh rate, and RSSI threshold, all with a version field for
+forward compatibility (old files load with defaults matching pre-filter behavior). KML export is not supported in this port.
 
 ## UI rendering
 
 `UIGrid` (`src/UIGrid.cpp`) renders everything into one off-screen `LGFX_Sprite` (an `Indexed4bppImage`,
 4bpp/16-color) then pushes it, to avoid flicker. Layout: a user-selectable grid size (Small 8×5 / Medium 4×3 /
 Large 3×2) rendered as cards with dark-blue fill, grey borders, and black gutters; a 32 px bottom action bar
-of 8 × 40 px buttons (`MODE │ SIZE │ WATCH │ IGNORE │ MUTE │ RESET │ < │ >`). Selected cards show a 2 px yellow ring;
+of 8 × 40 px buttons (`MODE │ SIZE │ WATCH │ IGNORE │ SET │ RESET │ < │ >`). Selected cards show a 2 px yellow ring;
 watched devices get a red border; ignored devices are dimmed (Medium/Large; Small shows the ignore badge). Badges (watch/ignore/tracker/glasses/Flock) appear
-consistently across all sizes. Two interaction modes (Grid view and Detail overlay). Selection is "locked" to a
+consistently across all sizes. Three interaction modes (Grid view, Detail overlay, and full-screen Settings). Selection is "locked" to a
 device id/kind across list reshuffles (`syncSelectionToId`) so the cursor doesn't jump when the sorted snapshot
 changes underneath. Touch input routes via `handleTouch()`: tap a card → opens detail; tap content area → close
-detail; bar buttons act on the selected entity. Long-press detection (2 s visual progress outline) on WATCH / IGNORE
+detail; bar buttons act on the selected entity or trigger Settings. Long-press detection (2 s visual progress outline) on WATCH / IGNORE
 / RESET buttons for destructive actions; release before 2 s for normal tap. **New files:** `src/UISettings.{h,cpp}`
-(settings + `GridSize`/`GridIconMode` enums), `src/GridLayout.h` (constexpr geometry tables, the single source
-of truth for grid dimensions), `src/UIDraw.{h,cpp}` (stateless sprite helpers: clipped text, bars, scaled 1bpp
+(settings + `GridSize`/`GridIconMode` enums), `src/UISettingsScreen.{h,cpp}` (stateless settings-screen geometry + rendering),
+`src/GridLayout.h` (constexpr geometry tables, the single source of truth for grid dimensions), `src/UIDraw.{h,cpp}` (stateless sprite helpers: clipped text, bars, scaled 1bpp
 icon blit, avatar, card frame/rings, badges, formatting), `src/UICard.{h,cpp}` (Medium/Large card renderer).
 `UIGrid` dispatches Small to the existing `Icon::DrawIcon` 32×32 composition and Medium/Large to `UICard::DrawDeviceCard`.
 Display is driven by a global `LGFX lcd` object initialized in `Display.cpp` (ST7789 with invert OFF by default —
