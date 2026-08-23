@@ -5,7 +5,9 @@
 
 #include <LovyanGFX.hpp>
 
+#include "BoardConfig.h"
 #include "DeviceTracker.h"
+#include "Geometry.h"
 #include "Icons.h"
 #include "Icon.h"
 
@@ -17,7 +19,7 @@ public:
 
   void begin(DeviceTracker* tracker);
   void update();
-  void cycleGridIconMode();
+  void handleTouch(uint32_t now_ms);
 
 private:
   enum class Screen : uint8_t { Grid, Detail };
@@ -29,14 +31,52 @@ private:
     LargeIconWithMac = 2,
   };
 
+  // Bottom action bar buttons, left to right.
+  enum class BarButton : int8_t { None = -1, Mode = 0, Watch, Ignore, Mute, Reset, PagePrev, PageNext, Count };
+
+  enum class HitKind : uint8_t { None, Bar, Tile, Content };
+
+  struct Hit
+  {
+    HitKind kind = HitKind::None;
+    int8_t  id   = -1; // BarButton for Bar, grid slot for Tile; unused for Content/None
+
+    bool operator==(const Hit& o) const { return kind == o.kind && id == o.id; }
+    bool operator!=(const Hit& o) const { return !(*this == o); }
+  };
+
+  struct TouchState
+  {
+    bool     down          = false; // debounced pressed state
+    bool     raw_down      = false; // most recent raw sample from display::readTouch
+    uint32_t raw_change_ms = 0;     // millis() timestamp of the last raw edge
+    uint32_t down_ms       = 0;     // millis() timestamp the debounced press started
+    uint16_t x = 0, y = 0;          // last known panel-space touch position
+
+    Hit    held;                  // hit-test result captured at press time
+    int8_t held_button = -1;      // BarButton currently accumulating a long-press, else -1
+    bool   long_fired   = false;  // long-press action already fired for the current press
+  };
+
 private:
-  // 7x4 grid, 32x32 tiles
+  // 7x4 grid, 32x32 tiles, above a bottom action bar.
   static constexpr int COLS  = 7;
   static constexpr int ROWS  = 4;
   static constexpr int SLOTS = COLS * ROWS;
   static constexpr int TILE  = 32;
 
+  static constexpr int BAR_H      = 32;
+  static constexpr int BAR_Y      = board::tft::HEIGHT - BAR_H; // 208
+  static constexpr int CONTENT_H  = board::tft::HEIGHT - BAR_H; // area above the bar
+  static constexpr int BAR_BTN_W  = 48; // Mode / Watch / Ignore / Mute / Reset
+  static constexpr int BAR_PAGE_W = 40; // < / >
+
+  static constexpr uint32_t TOUCH_DEBOUNCE_MS = 30;
+  static constexpr uint16_t TOUCH_MOVE_PX     = 16;
+  static constexpr uint32_t LONG_PRESS_MS     = 2000;
+
   // UI timing (ms)
+  static constexpr uint32_t UI_FRAME_MS     = 66;  // ~15 Hz frame budget (320x240 SPI push)
   static constexpr uint32_t LOADING_ANIM_MS = 120; // loading spinner frame time
 
   // Sprite
@@ -45,10 +85,13 @@ private:
   void pushFrame();
 
   // Drawing
+  void drawHeader();
   void drawGrid();
   void drawDetail();
   void drawTile(int slot, int x, int y);
+  void drawActionBar();
   void playSound(int frequency, int duration);
+  void playConfirmTones();
 
   // Overlays (grid mode)
   void drawLoadingIndicatorIfNeeded(int start_x, int start_y, int gridW);
@@ -66,13 +109,37 @@ private:
   EntityView* getGridEntity();
   EntityView* getDetailEntity();
   EntityView* getSelectedEntity();
+  void cycleGridIconMode();
 
   void openDetail();
   void closeDetail();
 
+  int  maxOffset() const; // row-aligned max scroll offset for the current _count
+  void page(int dir);     // dir < 0 = prev page, dir > 0 = next page (Grid only)
+  void pageNext();
+  void pagePrev();
+
+  void toggleEntityFlag(EntityFlags flag, bool exclusive);
+  void toggleMute();
+  void resetAll();
+
+  // Touch pipeline (see handleTouch())
+  void onPress(uint32_t now_ms);
+  void onRelease(uint32_t now_ms);
+  void pollLongPress(uint32_t now_ms);
+  void onBarTap(BarButton b);
+  void onBarLongPress(BarButton b);
+
+  int         hitTestTile(uint16_t x, uint16_t y) const;
+  BarButton   hitTestBar(uint16_t x, uint16_t y) const;
+  Hit         hitTest(uint16_t x, uint16_t y) const;
+  static Rect barRectFor(BarButton b);
+  float       longPressProgress(uint32_t now_ms) const;
+
   static Icons::IconSymbol typeToIconSymbol(EntityKind kind);
   static uint8_t           typeToPicoColorIndex(EntityKind kind);
   static const char*       typeToName(EntityKind kind);
+  static const char*       barButtonLabel(BarButton b);
 
   static float rssiTo01(int rssiDbm);
   static float clamp01(float v);
@@ -113,6 +180,14 @@ private:
   // Loading animation (grid mode)
   uint32_t _loading_last_ms = 0;
   uint8_t  _loading_frame = 0;      // 0..7
+
+  // Touch pipeline state
+  TouchState _touch;
+  uint32_t   _now_ms = 0; // last handleTouch() timestamp; used for drawActionBar()'s long-press outline
+
+  // Deferred second tone of the long-press confirm chirp; avoids a blocking delay().
+  bool     _confirm_tone2_pending = false;
+  uint32_t _confirm_tone2_due_ms  = 0;
 
   // Sound mute toggle
   bool _muted = false;
